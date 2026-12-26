@@ -150,8 +150,8 @@
     reportsLoading: false,
     updInfo: null, updShow: false, updChecking: false
   };
-  var APP_VER = '1.6.3';
-  var APP_CODE = 12; // 必须与 app/build.gradle 的 versionCode 一致
+  var APP_VER = '1.7.0';
+  var APP_CODE = 13; // 必须与 app/build.gradle 的 versionCode 一致
   var GITHUB_REPO = 'https://github.com/x-zh666/xinjiaoyu-plus';
   // 多个更新源同时查询，取 versionCode 最大的结果，避免个别 CDN 节点缓存旧清单导致误报“已是最新”
   // jsDelivr 对 @main 分支指针有较长缓存，所以同时查询 GitHub API 和国内可访问的 GitHub 加速镜像（只读取公开的 version.json）
@@ -504,15 +504,34 @@
     var h = new Date().getHours();
     if (h < 6) return '夜深了'; if (h < 11) return '早上好'; if (h < 13) return '中午好'; if (h < 18) return '下午好'; return '晚上好';
   }
-  function viewTabbar() {
-    var tabs = [['home', '首页', I.home], ['exams', '成绩', I.exam], ['hw', '作业', I.hw], ['me', '我的', I.me]];
-    return '<nav class="tabbar"><div class="tabbar-in">' + tabs.map(function (t) {
-      return '<button class="tab' + (S.tab === t[0] ? ' on' : '') + '" data-act="tab" data-tab="' + t[0] + '"><span class="ticon">' + t[2] + '</span><span>' + t[1] + '</span></button>';
-    }).join('') + '</div></nav>';
+  var tabbarEl = document.getElementById('tabbar');
+  var TAB_DEFS = [['home', '首页', I.home], ['exams', '成绩', I.exam], ['hw', '作业', I.hw], ['me', '我的', I.me]];
+  // 底栏是常驻节点（不随每次 render 重建），这样玻璃滑块才能平滑移动、不会闪
+  function buildTabbar() {
+    if (!tabbarEl || tabbarEl.__built) return;
+    tabbarEl.__built = true;
+    tabbarEl.innerHTML = '<div class="tabbar-in"><i class="tab-ind" aria-hidden="true"></i>' + TAB_DEFS.map(function (t) {
+      return '<button class="tab" data-act="tab" data-tab="' + t[0] + '"><span class="ticon">' + t[2] + '</span><span class="tl">' + t[1] + '</span></button>';
+    }).join('') + '</div>';
+    if (window.Motion) Motion.bindTabbar(tabbarEl, switchTab);
+  }
+  function syncTabbar() {
+    if (!tabbarEl) return;
+    var main = !!S.profile && !S.about && !S.analysis && !S.yearPick && !S.detail && !S.hwDetail && !S.viewer;
+    tabbarEl.classList.toggle('show', main);
+    var btns = tabbarEl.querySelectorAll('.tab');
+    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle('on', btns[i].getAttribute('data-tab') === S.tab);
+    if (window.Motion) Motion.placeIndicator(tabbarEl, S.tab, true);
+  }
+  function switchTab(t) {
+    if (!t) return;
+    if (S.tab === t && !S.detail && !S.analysis && !S.yearPick) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    S.tab = t; S.detail = null; S.hwDetail = null; S.viewer = null; S.about = false; S.analysis = null; S.yearPick = false;
+    render(); window.scrollTo(0, 0);
   }
   function viewMain() {
     var body = S.tab === 'exams' ? viewExams() : S.tab === 'hw' ? viewHw() : S.tab === 'me' ? viewMe() : viewHome();
-    return '<div class="page">' + body + '</div>' + viewTabbar();
+    return '<div class="page">' + body + '</div>';
   }
 
   /* ---------------- 图表 ---------------- */
@@ -2134,21 +2153,36 @@ function drawExamCard(ex, rep) {
     if (S.hwDetail) return 'hw:' + S.hwDetail.hw.id;
     return 'tab:' + S.tab;
   }
+  var lastSubKey = '';
+  function subKeyOf() {
+    var s = '';
+    if (S.detail && S.detail.type === 'exam') s += '|c' + S.examSel + '|q' + S.examQFilter;
+    if (S.hwDetail) s += '|q' + S.hwQFilter;
+    if (S.analysis) s += '|a' + S.analysis.tab + '|' + (S.analysis.subject || '') + '|' + (S.analysis.mode || '') + '|' + (S.analysis.typeSubject || '');
+    s += '|t' + S.trendMode + '|f' + S.filterCourse;
+    return s;
+  }
   function render() {
-    if (S.about) { app.innerHTML = viewAbout() + viewUpdate(); lastViewKey = 'about'; return; }
-    if (!S.profile) { app.innerHTML = viewLogin() + viewUpdate(); lastViewKey = 'login'; return; }
-    var html;
-    if (S.analysis) html = viewAnalysis();
-    else if (S.yearPick) html = viewYearPick();
-    else if (S.detail && S.detail.type === 'exam') html = viewExamDetail();
-    else if (S.hwDetail) html = viewHwDetail();
-    else html = viewMain();
-    var key = currentKey();
+    var hadSkel = !!app.querySelector('.skel');
+    var prevKey = lastViewKey, prevSub = lastSubKey;
+    var html, key;
+    if (S.about) { html = viewAbout(); key = 'about'; }
+    else if (!S.profile) { html = viewLogin(); key = 'login'; }
+    else if (S.analysis) { html = viewAnalysis(); key = 'ana'; }
+    else if (S.yearPick) { html = viewYearPick(); key = 'yearpick'; }
+    else if (S.detail && S.detail.type === 'exam') { html = viewExamDetail(); key = 'exam:' + S.detail.exam.id; }
+    else if (S.hwDetail) { html = viewHwDetail(); key = 'hw:' + S.hwDetail.hw.id; }
+    else { html = viewMain(); key = 'tab:' + S.tab; }
+    var sub = subKeyOf();
     var same = key === lastViewKey;
     var keepY = same ? window.scrollY : 0;
+    app.classList.remove('mv-in'); // 先清掉上一次的入场标记，避免同一页面内重绘时重复播放动画
     app.innerHTML = html + viewViewer() + viewUpdate();
+    syncTabbar();
+    if (window.Motion) Motion.onRender(app, { key: key, prevKey: prevKey, sub: sub, prevSub: prevSub, same: same, fromSkel: hadSkel, viewer: !!S.viewer });
+    lastViewKey = key; lastSubKey = sub;
     if (S.viewer) return;
-    if (!same) { window.scrollTo(0, 0); lastViewKey = key; } else { window.scrollTo(0, keepY); }
+    if (!same) { window.scrollTo(0, 0); } else { window.scrollTo(0, keepY); }
   }
   function goBack() {
     if (S.viewer) { S.viewer = null; render(); return true; }
@@ -2185,9 +2219,7 @@ function drawExamCard(ex, rep) {
     var act = el.getAttribute('data-act');
     try {
       if (act === 'tab') {
-        var t = el.getAttribute('data-tab');
-        if (S.tab === t && !S.detail && !S.analysis && !S.yearPick) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-        S.tab = t; S.detail = null; S.hwDetail = null; S.viewer = null; S.about = false; S.analysis = null; S.yearPick = false; render(); window.scrollTo(0, 0);
+        switchTab(el.getAttribute('data-tab'));
       } else if (act === 'about') {
         S.about = true; S.detail = null; S.hwDetail = null; S.viewer = null; S.analysis = null; S.yearPick = false; render(); window.scrollTo(0, 0);
       } else if (act === 'openAna') { openAna(); }
@@ -2299,6 +2331,7 @@ function drawExamCard(ex, rep) {
   }
   function applyExamFilter() {
     var cont = document.getElementById('examList'); if (!cont) return;
+    app.classList.remove('mv-in'); app.removeAttribute('data-mv'); // 搜索时直接换列表，不播放入场动画
     var list = examListSorted();
     cont.innerHTML = list.length ? list.map(examRow).join('') : '<div class="card empty"><b>没有匹配的考试</b>换个关键词试试</div>';
   }
@@ -2325,6 +2358,7 @@ function drawExamCard(ex, rep) {
     S.dark = !!K.get('dark');
     applyTheme();
     syncNotifyState();
+    buildTabbar();
     setTimeout(function () { checkUpdate(false); }, 1500);
     try {
       var sess = bridge.session();
