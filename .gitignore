@@ -1,0 +1,15 @@
+# 签名与本地环境（不要提交）
+keystore.properties
+keystore/
+local.properties
+
+# 构建产物
+build/
+app/build/
+.gradle/
+.idea/
+*.iml
+*.apk
+captures/
+.externalNativeBuild/
+.cxx/
