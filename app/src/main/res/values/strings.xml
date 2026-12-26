@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">新教育++</string>
+    <string name="widget_desc">显示最近一次考试成绩</string>
+</resources>
