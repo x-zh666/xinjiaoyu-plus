@@ -6,7 +6,7 @@
 
 - 更新源与安装包仓库：<https://github.com/x-zh666/xinjiaoyu-plus>
 - 开发者 QQ 群：1141665008（群名：新教育＋＋）
-- 当前版本：v1.6.2（versionCode 11）
+- 当前版本：v1.6.3（versionCode 12）
 
 ## 为什么做这个
 
@@ -34,10 +34,10 @@
 
 ## 下载与更新
 
-- 安装包位于本仓库 [`apk/`](apk/) 目录，最新版为 `apk/xinjiaoyu-plus-v1.6.2.apk`。
+- 安装包位于本仓库 [`apk/`](apk/) 目录，最新版为 `apk/xinjiaoyu-plus-v1.6.3.apk`。
 - 版本清单为仓库根目录的 [`version.json`](version.json)。
-- App 启动时会同时查询多个更新源（`testingcf.jsdelivr.net`、`cdn.jsdelivr.net`、`raw.githubusercontent.com`、GitHub API），取 `versionCode` 最大的结果；若大于当前安装版本，则弹窗提示更新。这样个别 CDN 节点缓存旧清单时也不会误报「已是最新版本」。
-- 点「立即更新」时会按顺序确认 `testingcf.jsdelivr.net` → `cdn.jsdelivr.net` → `raw.githubusercontent.com` 镜像可用后，再调起浏览器下载。
+- App 启动时会同时查询多个更新源（GitHub API、`ghproxy.net` / `gh-proxy.com` 加速镜像、`testingcf.jsdelivr.net`、`cdn.jsdelivr.net`、`raw.githubusercontent.com`），取 `versionCode` 最大的结果；若大于当前安装版本，则弹窗提示更新。jsDelivr 对 `@main` 分支指针缓存较久，多源取最大可以避免个别节点缓存旧清单时误报「已是最新版本」。
+- 点「立即更新」时会按顺序确认 `testingcf.jsdelivr.net` → `ghproxy.net` → `gh-proxy.com` → `cdn.jsdelivr.net` → `raw.githubusercontent.com` 镜像可用后，再调起浏览器下载。安装包地址只由内置镜像前缀 + 校验过的文件名拼接，不信任更新清单里自带的外链。
 - 如果不是通过自动更新安装，可手动下载 `apk/` 目录下的对应 APK 覆盖安装；签名一致，可直接覆盖且保留数据。
 
 ## 从源码构建
@@ -121,6 +121,12 @@ tools/
 源码公开仅供学习与交流，**暂未附带开源许可证（License）**；转载、二次修改、分发或商用前请先联系开发者。如你认为有不妥之处或希望停止传播，请通过上述方式联系，会及时处理。
 
 ## 更新日志
+
+### v1.6.3
+- 实测发现 jsDelivr 的 `@main` 分支指针缓存可能长时间不更新（发布新版本后仍返回旧 `version.json`），继续加固更新检查
+- 更新源增加 GitHub API、`ghproxy.net`、`gh-proxy.com` 加速镜像，请求带时间戳防缓存，多源并发取最高 versionCode
+- 下载镜像增加 `ghproxy.net`、`gh-proxy.com`
+- 校验更新清单字段：`apkName` 只允许合法文件名，下载地址只由内置可信镜像拼接，忽略清单自带外链
 
 ### v1.6.2
 - 修复「检查更新」误报已是最新版本：jsDelivr 对 `@main` 分支的缓存在各节点不一致，旧逻辑只问一个源就下结论
