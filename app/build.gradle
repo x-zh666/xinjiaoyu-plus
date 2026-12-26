@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+def ksPropsFile = rootProject.file("keystore.properties")
+def ksProps = new Properties()
+if (ksPropsFile.exists()) {
+    ksProps.load(new FileInputStream(ksPropsFile))
+}
+
+android {
+    namespace 'com.xinjiaoyu.plus'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.xinjiaoyu.plus"
+        minSdk 26
+        targetSdk 34
+        versionCode 9
+        versionName "1.6.0"
+    }
+
+    signingConfigs {
+        release {
+            if (ksPropsFile.exists()) {
+                storeFile rootProject.file(ksProps['storeFile'])
+                storePassword ksProps['storePassword']
+                keyAlias ksProps['keyAlias']
+                keyPassword ksProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ksPropsFile.exists()) signingConfig signingConfigs.release
+        }
+        debug {
+            if (ksPropsFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
