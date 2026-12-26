@@ -150,18 +150,23 @@
     reportsLoading: false,
     updInfo: null, updShow: false, updChecking: false
   };
-  var APP_VER = '1.6.2';
-  var APP_CODE = 11; // 必须与 app/build.gradle 的 versionCode 一致
+  var APP_VER = '1.6.3';
+  var APP_CODE = 12; // 必须与 app/build.gradle 的 versionCode 一致
   var GITHUB_REPO = 'https://github.com/x-zh666/xinjiaoyu-plus';
   // 多个更新源同时查询，取 versionCode 最大的结果，避免个别 CDN 节点缓存旧清单导致误报“已是最新”
+  // jsDelivr 对 @main 分支指针有较长缓存，所以同时查询 GitHub API 和国内可访问的 GitHub 加速镜像（只读取公开的 version.json）
   var UPDATE_URLS = [
+    'https://api.github.com/repos/x-zh666/xinjiaoyu-plus/contents/version.json?ref=main',
+    'https://ghproxy.net/https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/version.json',
+    'https://gh-proxy.com/https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/version.json',
     'https://testingcf.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/version.json',
     'https://cdn.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/version.json',
-    'https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/version.json',
-    'https://api.github.com/repos/x-zh666/xinjiaoyu-plus/contents/version.json?ref=main'
+    'https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/version.json'
   ];
   var UPDATE_APK_BASES = [
     'https://testingcf.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/apk/',
+    'https://ghproxy.net/https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/apk/',
+    'https://gh-proxy.com/https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/apk/',
     'https://cdn.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/apk/',
     'https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/apk/'
   ];
@@ -1965,7 +1970,18 @@ function drawExamCard(ex, rep) {
         for (var k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
         j = JSON.parse(new TextDecoder('utf-8').decode(arr));
       }
-      if (j && typeof j.versionCode === 'number' && j.versionCode > 0 && j.versionName) return j;
+      if (j && typeof j.versionCode === 'number' && j.versionCode > 0 && j.versionName) {
+        // 只保留需要的字段并做基本校验：安装包地址一律由内置镜像前缀 + 文件名拼接，不信任清单里自带的外链
+        var out = {
+          versionCode: Math.floor(j.versionCode),
+          versionName: String(j.versionName).slice(0, 40),
+          size: (typeof j.size === 'number' && j.size > 0) ? j.size : 0,
+          publishedAt: j.publishedAt ? String(j.publishedAt).slice(0, 20) : '',
+          notes: Array.isArray(j.notes) ? j.notes.filter(function (x) { return typeof x === 'string'; }).slice(0, 12).map(function (x) { return x.slice(0, 200); }) : []
+        };
+        if (typeof j.apkName === 'string' && /^[A-Za-z0-9._-]+\.apk$/.test(j.apkName)) out.apkName = j.apkName;
+        return out;
+      }
     } catch (e) { }
     return null;
   }
@@ -1973,7 +1989,6 @@ function drawExamCard(ex, rep) {
   function updApkCandidates() {
     var u = S.updInfo || {}, list = [];
     function add(x) { if (x && list.indexOf(x) < 0) list.push(x); }
-    if (u.apkUrl) add(u.apkUrl);
     if (u.apkName) {
       for (var i = 0; i < UPDATE_APK_BASES.length; i++) add(UPDATE_APK_BASES[i] + u.apkName);
     }
@@ -1990,7 +2005,8 @@ function drawExamCard(ex, rep) {
     S.updChecking = true;
     var info = null, i;
     var results = await Promise.all(UPDATE_URLS.map(function (u) {
-      return Promise.resolve().then(function () { return bridge.httpGet(u); }).then(function (r) {
+      var sep = u.indexOf('?') >= 0 ? '&' : '?';
+      return Promise.resolve().then(function () { return bridge.httpGet(u + sep + 't=' + now); }).then(function (r) {
         if (r && r.code === 200 && r.body) return parseManifestBody(r.body);
         return null;
       }, function () { return null; });
@@ -1999,8 +2015,7 @@ function drawExamCard(ex, rep) {
       if (results[i] && (!info || results[i].versionCode > info.versionCode)) info = results[i];
     }
     if (info && info.apkName) {
-      var firstBase = UPDATE_APK_BASES[0] + info.apkName;
-      if (!info.apkUrl) info.apkUrl = firstBase;
+      info.apkUrl = UPDATE_APK_BASES[0] + info.apkName;
     }
     S.updChecking = false;
     K.set('updAt', info ? now : now - 11 * 3600 * 1000);
@@ -2058,7 +2073,7 @@ function drawExamCard(ex, rep) {
       PRIVACY_ITEMS.map(function (c) { return '<div class="cl"><div class="cl-t"><i>·</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
       '<section class="card about-card"><h3>更新内容</h3><ul class="why-list">' +
-      '<li><b>检查更新更稳</b>：同时查询多个更新源并取最高版本，避免个别 CDN 节点缓存旧清单导致误报「已是最新版本」；点「立即更新」时会自动挑选可用的下载镜像。</li>' +
+      '<li><b>检查更新更稳</b>：同时查询 GitHub API、国内加速镜像和 jsDelivr 等多个更新源，取最高版本，避免个别 CDN 节点缓存旧清单导致误报「已是最新版本」；下载安装包也只从内置的可信镜像地址获取，并自动挑选可用的下载镜像。</li>' +
       '<li><b>开源</b>：完整源码公开在 GitHub（x-zh666/xinjiaoyu-plus），「开源说明」放在关于页最底部，点击可展开查看仓库并一键打开或复制地址，平时不占位置。</li>' +
       '<li><b>自动检测更新</b>：启动时自动检查新版本（每 12 小时最多一次），发现更新会弹窗说明更新内容和大小，点「立即更新」下载安装；关于页也可手动「检查更新」。</li>' +
       '<li><b>联系与反馈</b>：关于页新增开发者 QQ 群（1141665008），支持「一键加群」和「复制群号」，欢迎反馈建议、Bug，或就不当之处 / 停止传播直接联系我。</li>' +
