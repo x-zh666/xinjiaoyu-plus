@@ -6,7 +6,7 @@
 
 - 更新源与安装包仓库：<https://github.com/x-zh666/xinjiaoyu-plus>
 - 开发者 QQ 群：1141665008（群名：新教育＋＋）
-- 当前版本：v1.6.1（versionCode 10）
+- 当前版本：v1.6.2（versionCode 11）
 
 ## 为什么做这个
 
@@ -34,9 +34,10 @@
 
 ## 下载与更新
 
-- 安装包位于本仓库 [`apk/`](apk/) 目录，最新版为 `apk/xinjiaoyu-plus-v1.6.1.apk`。
+- 安装包位于本仓库 [`apk/`](apk/) 目录，最新版为 `apk/xinjiaoyu-plus-v1.6.2.apk`。
 - 版本清单为仓库根目录的 [`version.json`](version.json)。
-- App 启动时会读取 `version.json`（优先 `cdn.jsdelivr.net` 镜像，失败再试 `raw.githubusercontent.com`）；若 `versionCode` 大于当前安装版本，则弹窗提示更新。
+- App 启动时会同时查询多个更新源（`testingcf.jsdelivr.net`、`cdn.jsdelivr.net`、`raw.githubusercontent.com`、GitHub API），取 `versionCode` 最大的结果；若大于当前安装版本，则弹窗提示更新。这样个别 CDN 节点缓存旧清单时也不会误报「已是最新版本」。
+- 点「立即更新」时会按顺序确认 `testingcf.jsdelivr.net` → `cdn.jsdelivr.net` → `raw.githubusercontent.com` 镜像可用后，再调起浏览器下载。
 - 如果不是通过自动更新安装，可手动下载 `apk/` 目录下的对应 APK 覆盖安装；签名一致，可直接覆盖且保留数据。
 
 ## 从源码构建
@@ -120,6 +121,11 @@ tools/
 源码公开仅供学习与交流，**暂未附带开源许可证（License）**；转载、二次修改、分发或商用前请先联系开发者。如你认为有不妥之处或希望停止传播，请通过上述方式联系，会及时处理。
 
 ## 更新日志
+
+### v1.6.2
+- 修复「检查更新」误报已是最新版本：jsDelivr 对 `@main` 分支的缓存在各节点不一致，旧逻辑只问一个源就下结论
+- 改为并发查询 4 个更新源（jsDelivr 测试节点、jsDelivr、raw、GitHub API）并取最高 versionCode；支持解析 GitHub API 的 base64 内容
+- 「立即更新」逐个确认镜像可用后再打开下载链接；「复制下载链接」也取可用镜像
 
 ### v1.6.1
 - 调整「开源」入口：改为放在关于页最底部的「开源说明」折叠行，默认收起，点击才展开仓库地址与打开 / 复制按钮，不再单独占一张卡片
