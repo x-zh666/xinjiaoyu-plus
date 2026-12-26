@@ -71,6 +71,8 @@ http.createServer(async (req, res) => {
         try {
           if (process.env.XJY_MOCK_UPD && /version\.json/.test(String(b.url))) {
             out = JSON.stringify({ code: 200, body: fs.readFileSync(process.env.XJY_MOCK_UPD, 'utf8') });
+          } else if (process.env.XJY_MOCK_UPD && /\/apk\//.test(String(b.url))) {
+            out = JSON.stringify({ code: 200, body: 'MOCK_APK_BODY_' + 'x'.repeat(2000) });
           } else {
             const r = await fetch(b.url, { headers: { 'User-Agent': 'XinJiaoYuPlus' }, signal: AbortSignal.timeout(12000) });
             if (r.status !== 200) out = JSON.stringify({ code: -1, msg: 'HTTP ' + r.status });
