@@ -612,6 +612,18 @@ html.dark .qq-box{background:rgba(91,108,255,.12);border-color:rgba(120,136,255,
 .gh-box .qq-info b{font-size:15.5px;letter-spacing:0;word-break:break-all}
 .about-card .krow .upd-check{max-width:190px;text-align:right;line-height:1.45;word-break:break-all}
 
+/* ============ v1.6.1 关于页底部「开源说明」折叠卡 ============ */
+.os-card{padding:0;margin-bottom:12px;overflow:hidden}
+.os-head{display:flex;width:100%;align-items:center;justify-content:space-between;padding:13px 16px;background:none;color:var(--text3);font-size:12.5px;font-weight:600;text-align:left}
+.os-head:active{background:rgba(127,127,127,.08)}
+.os-title{letter-spacing:.2px}
+.os-right{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:500}
+.os-arrow{display:inline-flex;width:15px;height:15px;transform:rotate(90deg);transition:transform .18s ease;opacity:.65}
+.os-arrow.open{transform:rotate(-90deg)}
+.os-arrow svg{width:15px;height:15px}
+.os-body{padding:10px 16px 14px;border-top:1px dashed var(--line)}
+.os-body .why-lead:first-child{margin-top:0}
+
 /* ============ v1.5 检查更新 ============ */
 .upd-check{background:none;font-size:13px;font-weight:700;color:var(--primary);padding:2px 0}
 .upd-check.has{background:var(--grad);color:#fff;padding:5px 12px;border-radius:20px;font-size:12px;box-shadow:0 4px 10px rgba(91,108,255,.25)}

@@ -142,7 +142,7 @@
     tab: 'home', detail: null,
     examSel: '1', examReport: null, examQs: {}, examQErr: {}, examX: {}, examQFilter: 'all',
     hwDetail: null, hwQFilter: 'all', filterCourse: 'all', trendMode: 'rate',
-    loading: false, viewer: null, logging: false, about: false,
+    loading: false, viewer: null, logging: false, about: false, aboutOs: false,
     loginU: '', loginP: '', loginErr: '',
     dark: false, examQuery: '', pinned: [], newExams: {}, reports: {}, anaType: {}, yearPick: false,
     analysis: null,
@@ -150,8 +150,8 @@
     reportsLoading: false,
     updInfo: null, updShow: false, updChecking: false
   };
-  var APP_VER = '1.6.0';
-  var APP_CODE = 9; // 必须与 app/build.gradle 的 versionCode 一致
+  var APP_VER = '1.6.1';
+  var APP_CODE = 10; // 必须与 app/build.gradle 的 versionCode 一致
   var GITHUB_REPO = 'https://github.com/x-zh666/xinjiaoyu-plus';
   var UPDATE_URLS = [
     'https://cdn.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/version.json',
@@ -2014,12 +2014,6 @@ function drawExamCard(ex, rep) {
       '</ul>' +
       '<p class="why-lead">所以就有了「新教育++」：直连网页端接口，只保留学生最常用的几件事，做成一个轻量、快、一眼能看懂的客户端——首页直接看到最近一次考试和排名；成绩报告把总分、班级平均、年级排名、各科对比和逐题作答摊开看；作业连带批改痕迹的原卷也能翻。</p>' +
       '</section>' +
-      '<section class="card about-card open"><h3>开源</h3>' +
-      '<p class="why-lead">本应用的完整源码已经在 GitHub 公开，欢迎查看、学习、提 Issue 或参与改进：</p>' +
-      '<div class="qq-box gh-box"><div class="qq-info"><span>GitHub 开源仓库</span><b>x-zh666/xinjiaoyu-plus</b></div>' +
-      '<div class="qq-btns"><button class="qq-join" data-act="openRepo">在浏览器打开仓库</button><button class="qq-copy" data-act="copyRepo">复制仓库地址</button></div></div>' +
-      '<p class="contact-p">仓库里有全部源码（Android WebView + 原生 Java 桥）和构建说明，App 的「自动检测更新」也通过这个仓库的 version.json 与 apk 目录分发。发现 Bug、有功能想法，或者认为哪里不妥，欢迎到仓库提 Issue，也可以在 QQ 群（1141665008）里直接联系我。</p>' +
-      '</section>' +
       '<section class="card about-card"><h3>免责声明</h3>' +
       ABOUT_CLAUSES.map(function (c, i) { return '<div class="cl"><div class="cl-t"><i>' + (i + 1) + '</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
@@ -2032,7 +2026,7 @@ function drawExamCard(ex, rep) {
       PRIVACY_ITEMS.map(function (c) { return '<div class="cl"><div class="cl-t"><i>·</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
       '<section class="card about-card"><h3>更新内容</h3><ul class="why-list">' +
-      '<li><b>开源</b>：完整源码公开在 GitHub（x-zh666/xinjiaoyu-plus），关于页新增「开源」卡片与仓库入口，可一键在浏览器打开或复制仓库地址。</li>' +
+      '<li><b>开源</b>：完整源码公开在 GitHub（x-zh666/xinjiaoyu-plus），「开源说明」放在关于页最底部，点击可展开查看仓库并一键打开或复制地址，平时不占位置。</li>' +
       '<li><b>自动检测更新</b>：启动时自动检查新版本（每 12 小时最多一次），发现更新会弹窗说明更新内容和大小，点「立即更新」下载安装；关于页也可手动「检查更新」。</li>' +
       '<li><b>联系与反馈</b>：关于页新增开发者 QQ 群（1141665008），支持「一键加群」和「复制群号」，欢迎反馈建议、Bug，或就不当之处 / 停止传播直接联系我。</li>' +
       '<li><b>班级成绩分布</b>：单科报告新增班级分数段柱状图（高亮你所在的一档），以及本班 / 年级四分位箱线定位，一眼看出自己处在什么位置。</li>' +
@@ -2047,9 +2041,15 @@ function drawExamCard(ex, rep) {
       '<div class="krow"><span>数据来源</span><b>www.xinjiaoyu.com 网页端接口</b></div>' +
       '<div class="krow"><span>申请权限</span><b>联网、网络状态、通知（可选）、存储（保存成绩单图片）</b></div>' +
       '<div class="krow"><span>技术实现</span><b>Android WebView + 原生接口桥</b></div>' +
-      '<div class="krow"><span>开源地址</span><b><button class="upd-check" data-act="openRepo">github.com/x-zh666/xinjiaoyu-plus</button></b></div>' +
       '<div class="krow"><span>检查更新</span><b><button class="upd-check' + (updAvailable() ? ' has' : '') + '" data-act="checkUpd">' + (S.updChecking ? '检查中…' : (updAvailable() ? '发现 v' + esc(S.updInfo.versionName) + '，点击查看' : '检查更新')) + '</button></b></div>' +
       '</div></section>' +
+      '<section class="card about-card os-card"><button class="os-head" data-act="toggleOs" aria-expanded="' + (S.aboutOs ? 'true' : 'false') + '"><span class="os-title">开源说明</span><span class="os-right"><span>' + (S.aboutOs ? '收起' : '源码公开 · 查看') + '</span><span class="os-arrow' + (S.aboutOs ? ' open' : '') + '">' + I.chevR + '</span></span></button>' +
+      (S.aboutOs ? '<div class="os-body">' +
+        '<p class="why-lead">本项目源码公开在 GitHub，仅供学习交流；欢迎查看、提 Issue，也欢迎直接联系我。</p>' +
+        '<div class="qq-box gh-box"><div class="qq-info"><span>GitHub 仓库</span><b>x-zh666/xinjiaoyu-plus</b></div>' +
+        '<div class="qq-btns"><button class="qq-join" data-act="openRepo">在浏览器打开</button><button class="qq-copy" data-act="copyRepo">复制仓库地址</button></div></div>' +
+        '<p class="contact-p">仓库里有全部源码（Android WebView + 原生 Java 桥）和构建说明，App 的自动检测更新也通过这个仓库的 version.json 与 apk 目录分发。发现 Bug、有想法，或认为哪里不妥，欢迎提 Issue 或在 QQ 群（1141665008）联系我。</p>' +
+      '</div>' : '') + '</section>' +
       '<p class="foot-note">最后更新：2026-12-26<br>继续使用即表示你已阅读并同意以上条款</p>' +
       '</div>';
     return h;
@@ -2104,7 +2104,7 @@ function drawExamCard(ex, rep) {
   }
   function goBack() {
     if (S.viewer) { S.viewer = null; render(); return true; }
-    if (S.about) { S.about = false; render(); window.scrollTo(0, 0); return true; }
+    if (S.about) { S.about = false; S.aboutOs = false; render(); window.scrollTo(0, 0); return true; }
     if (S.analysis) { S.analysis = null; render(); window.scrollTo(0, 0); return true; }
     if (S.yearPick) { S.yearPick = false; render(); window.scrollTo(0, 0); return true; }
     if (S.detail || S.hwDetail) {
@@ -2161,6 +2161,7 @@ function drawExamCard(ex, rep) {
       else if (act === 'copyQQ') { copyText(QQ_GROUP); }
       else if (act === 'openRepo') { openUrl(GITHUB_REPO); }
       else if (act === 'copyRepo') { copyText(GITHUB_REPO); }
+      else if (act === 'toggleOs') { S.aboutOs = !S.aboutOs; render(); }
       else if (act === 'checkUpd') { checkUpdate(true); }
       else if (act === 'updLater' || act === 'updMask') {
         if (act === 'updMask' && e.target !== el) return;
