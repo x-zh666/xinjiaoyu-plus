@@ -150,14 +150,21 @@
     reportsLoading: false,
     updInfo: null, updShow: false, updChecking: false
   };
-  var APP_VER = '1.6.1';
-  var APP_CODE = 10; // 必须与 app/build.gradle 的 versionCode 一致
+  var APP_VER = '1.6.2';
+  var APP_CODE = 11; // 必须与 app/build.gradle 的 versionCode 一致
   var GITHUB_REPO = 'https://github.com/x-zh666/xinjiaoyu-plus';
+  // 多个更新源同时查询，取 versionCode 最大的结果，避免个别 CDN 节点缓存旧清单导致误报“已是最新”
   var UPDATE_URLS = [
+    'https://testingcf.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/version.json',
     'https://cdn.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/version.json',
-    'https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/version.json'
+    'https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/version.json',
+    'https://api.github.com/repos/x-zh666/xinjiaoyu-plus/contents/version.json?ref=main'
   ];
-  var UPDATE_APK_BASE = 'https://cdn.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/apk/';
+  var UPDATE_APK_BASES = [
+    'https://testingcf.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/apk/',
+    'https://cdn.jsdelivr.net/gh/x-zh666/xinjiaoyu-plus@main/apk/',
+    'https://raw.githubusercontent.com/x-zh666/xinjiaoyu-plus/main/apk/'
+  ];
   var QQ_GROUP = '1141665008';
   var QQ_GROUP_URL = 'https://qun.qq.com/universal-share/share?ac=1&authKey=S%2BaJTT56p2T7jrVezQI223UzVzRyE8EuHfoUJB%2FZMLLMf9mBZbQLeiMM%2Bf07uHWD&busi_data=eyJncm91cENvZGUiOiIxMTQxNjY1MDA4IiwidG9rZW4iOiJLLzVJTkxuM3R5QWo3YjB0aTJndW50TkRGZ2lUcXAvME50cTAvRjBzNE9YcXhMVTBYc09TbjdNc05ua0JuYkVzIiwidWluIjoiMjgzNDI4MTE1MiJ9&data=nEb8YSUgFc-1aLIf5NGZvR5MTqniNtSkubg_VL8X93sNFmw7AWn0ky0PvIUmcQ1ZOX_Jr2Ws4DF2il4jmIo-xQ&svctype=4&tempid=h5_group_info';
   var SUBJECT_ORDER = ['语文', '数学', '英语', '物理', '化学', '生物', '政治', '历史', '地理'];
@@ -1948,6 +1955,30 @@ function drawExamCard(ex, rep) {
     catch (e) { toast('打开失败，请复制链接：' + url); }
   }
   function updAvailable() { var u = S.updInfo; return !!(u && typeof u.versionCode === 'number' && u.versionCode > APP_CODE); }
+  // 解析 version.json：既支持纯文本 JSON，也支持 GitHub API contents 返回的 base64 包装
+  function parseManifestBody(body) {
+    try {
+      var j = JSON.parse(body);
+      if (j && j.content && j.encoding === 'base64') {
+        var bin = atob(String(j.content).replace(/\s+/g, ''));
+        var arr = new Uint8Array(bin.length);
+        for (var k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+        j = JSON.parse(new TextDecoder('utf-8').decode(arr));
+      }
+      if (j && typeof j.versionCode === 'number' && j.versionCode > 0 && j.versionName) return j;
+    } catch (e) { }
+    return null;
+  }
+  // 下载安装包的候选镜像（按顺序，点击「立即更新」时逐个确认可用后再打开）
+  function updApkCandidates() {
+    var u = S.updInfo || {}, list = [];
+    function add(x) { if (x && list.indexOf(x) < 0) list.push(x); }
+    if (u.apkUrl) add(u.apkUrl);
+    if (u.apkName) {
+      for (var i = 0; i < UPDATE_APK_BASES.length; i++) add(UPDATE_APK_BASES[i] + u.apkName);
+    }
+    return list;
+  }
   async function checkUpdate(manual) {
     if (S.updChecking) { if (manual) toast('正在检查更新…'); return; }
     var now = Date.now();
@@ -1958,17 +1989,18 @@ function drawExamCard(ex, rep) {
     }
     S.updChecking = true;
     var info = null, i;
-    for (i = 0; i < UPDATE_URLS.length && !info; i++) {
-      try {
-        var r = await bridge.httpGet(UPDATE_URLS[i]);
-        if (r && r.code === 200 && r.body) {
-          var j = JSON.parse(r.body);
-          if (j && typeof j.versionCode === 'number' && j.versionCode > 0 && j.versionName) {
-            if (!j.apkUrl && j.apkName) j.apkUrl = UPDATE_APK_BASE + j.apkName;
-            info = j;
-          }
-        }
-      } catch (e) { }
+    var results = await Promise.all(UPDATE_URLS.map(function (u) {
+      return Promise.resolve().then(function () { return bridge.httpGet(u); }).then(function (r) {
+        if (r && r.code === 200 && r.body) return parseManifestBody(r.body);
+        return null;
+      }, function () { return null; });
+    }));
+    for (i = 0; i < results.length; i++) {
+      if (results[i] && (!info || results[i].versionCode > info.versionCode)) info = results[i];
+    }
+    if (info && info.apkName) {
+      var firstBase = UPDATE_APK_BASES[0] + info.apkName;
+      if (!info.apkUrl) info.apkUrl = firstBase;
     }
     S.updChecking = false;
     K.set('updAt', info ? now : now - 11 * 3600 * 1000);
@@ -2026,6 +2058,7 @@ function drawExamCard(ex, rep) {
       PRIVACY_ITEMS.map(function (c) { return '<div class="cl"><div class="cl-t"><i>·</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
       '<section class="card about-card"><h3>更新内容</h3><ul class="why-list">' +
+      '<li><b>检查更新更稳</b>：同时查询多个更新源并取最高版本，避免个别 CDN 节点缓存旧清单导致误报「已是最新版本」；点「立即更新」时会自动挑选可用的下载镜像。</li>' +
       '<li><b>开源</b>：完整源码公开在 GitHub（x-zh666/xinjiaoyu-plus），「开源说明」放在关于页最底部，点击可展开查看仓库并一键打开或复制地址，平时不占位置。</li>' +
       '<li><b>自动检测更新</b>：启动时自动检查新版本（每 12 小时最多一次），发现更新会弹窗说明更新内容和大小，点「立即更新」下载安装；关于页也可手动「检查更新」。</li>' +
       '<li><b>联系与反馈</b>：关于页新增开发者 QQ 群（1141665008），支持「一键加群」和「复制群号」，欢迎反馈建议、Bug，或就不当之处 / 停止传播直接联系我。</li>' +
@@ -2167,10 +2200,28 @@ function drawExamCard(ex, rep) {
         if (act === 'updMask' && e.target !== el) return;
         S.updShow = false; if (S.updInfo) K.set('updSkip', S.updInfo.versionCode); render();
       } else if (act === 'updGo') {
-        if (S.updInfo && S.updInfo.apkUrl) { openUrl(S.updInfo.apkUrl); toast('已调起浏览器下载新版本，下载完成后点开安装'); }
-        else toast('更新地址缺失，请稍后再试');
+        var cands = updApkCandidates();
+        if (!cands.length) { toast('更新地址缺失，请稍后再试'); return; }
+        toast('正在确认下载链接…');
+        (async function () {
+          var chosen = '';
+          for (var ci = 0; ci < cands.length && !chosen; ci++) {
+            try {
+              var cr = await bridge.httpGet(cands[ci]);
+              if (cr && cr.code === 200 && cr.body && cr.body.length > 500) chosen = cands[ci];
+            } catch (ce) { }
+          }
+          if (chosen) {
+            S.updInfo.apkUrl = chosen;
+            openUrl(chosen);
+            toast('已调起浏览器下载新版本，下载完成后点开安装');
+          } else {
+            toast('下载链接暂时不可用，请稍后重试，或复制链接到浏览器打开');
+          }
+        })();
       } else if (act === 'updCopy') {
-        if (S.updInfo && S.updInfo.apkUrl) copyText(S.updInfo.apkUrl);
+        var copyList = updApkCandidates();
+        if (copyList.length) copyText(copyList[0]);
       }
       else if (act === 'joinQQ') {
         try { if (window.Xjy && Xjy.openExternal) Xjy.openExternal(QQ_GROUP_URL); else window.open(QQ_GROUP_URL, '_blank'); }
