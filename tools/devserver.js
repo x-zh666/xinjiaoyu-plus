@@ -67,6 +67,22 @@ http.createServer(async (req, res) => {
         const r = await fetch(b.url, { headers: { Referer: 'https://www.xinjiaoyu.com/' } });
         const buf = Buffer.from(await r.arrayBuffer());
         out = JSON.stringify({ code: r.status === 200 ? 200 : r.status, data: 'data:image/jpeg;base64,' + buf.toString('base64') });
+      } else if (b.m === 'getImageData') {
+        const r = await fetch(b.url, { headers: { Referer: 'https://www.xinjiaoyu.com/' } });
+        const buf = Buffer.from(await r.arrayBuffer());
+        out = JSON.stringify({ code: r.status === 200 ? 200 : r.status, data: 'data:image/jpeg;base64,' + buf.toString('base64') });
+      } else if (b.m === 'installApk') {
+        // 模拟应用内下载：打印进度后直接返回成功（真机上由原生下载并拉起安装）
+        let urls = []; try { urls = JSON.parse(b.urls || '[]'); } catch (e) { }
+        console.log('[installApk]', b.name, urls.length + ' 个候选地址');
+        let p = 0;
+        const timer = setInterval(() => { p = Math.min(100, p + 20); console.log('[installApk] 进度', p + '%'); }, 300);
+        setTimeout(() => {
+          clearInterval(timer);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ code: 200, msg: '（调试）模拟下载完成' }));
+        }, 1600);
+        return;
       } else if (b.m === 'httpGet') {
         try {
           if (process.env.XJY_MOCK_UPD && /version\.json/.test(String(b.url))) {
