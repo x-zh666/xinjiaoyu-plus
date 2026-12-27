@@ -23,6 +23,26 @@
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
   function todayStr() { var d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   function mdShort(d) { var p = String(d || '').split('-'); if (p.length < 3) return d || ''; return parseInt(p[1], 10) + '/' + parseInt(p[2], 10); }
+  function addDays(s, n) {
+    var p = String(s || '').split('-');
+    if (p.length < 3) return s;
+    var d = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10));
+    d.setDate(d.getDate() + n);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  /* 把服务器 / 网络返回的原始报错翻译成一句人话，不直接把「请求失败：xxx」甩给用户 */
+  function friendlyMsg(m, fallback) {
+    m = String(m || '');
+    if (!m) return fallback || '加载失败，请重试';
+    if (/网络|超时|连接|空响应|非 ?JSON|无响应|异常|未响应|解析|失败[（(:：]/.test(m)) return fallback || '网络不太顺畅，请重试';
+    if (/HTTP ?5\d\d|服务器|502|503|504/.test(m)) return '服务器开小差了，稍后再试';
+    if (m.length > 36) return fallback || '加载失败，请重试';
+    return m;
+  }
+  function errCard(msg, act) {
+    return '<div class="card empty err"><b>加载失败</b>' + esc(msg) +
+      '<button class="err-btn" data-act="' + (act || 'refresh') + '">重试</button></div>';
+  }
   var toastTimer = null;
   function toast(msg) {
     if (!toastEl) return;
@@ -100,6 +120,9 @@
       login: function (u, p) { return nat('login', [u, p]); },
       call: function (m, path, query, body) { return nat('call', [m, path, query ? JSON.stringify(query) : '', body ? JSON.stringify(body) : '']); },
       image: function (url) { return nat('getImage', [url]); },
+      imageData: function (url) { return nat('getImageData', [url]); },
+      installApk: function (urls, name) { return nat('installApk', [JSON.stringify(urls || []), name || '']); },
+      setFontScale: function (v) { this.fire('setFontScale', [v]); },
       httpGet: function (url) { return nat('httpGet', [url]); },
       relogin: function () { return nat('relogin', []); },
       session: function () { try { return JSON.parse(window.Xjy.session()); } catch (e) { return { loggedIn: false }; } },
@@ -147,11 +170,13 @@
     dark: false, examQuery: '', pinned: [], newExams: {}, reports: {}, anaType: {}, yearPick: false,
     analysis: null,
     notifyOn: false, notifyGranted: false,
+    reduceMotion: false,
     reportsLoading: false,
-    updInfo: null, updShow: false, updChecking: false
+    hwQuery: '', hwRange: 'all', fontScale: 1, loadErr: '',
+    updInfo: null, updShow: false, updChecking: false, updDl: null
   };
-  var APP_VER = '1.7.0';
-  var APP_CODE = 13; // 必须与 app/build.gradle 的 versionCode 一致
+  var APP_VER = '1.8.0';
+  var APP_CODE = 14; // 必须与 app/build.gradle 的 versionCode 一致
   var GITHUB_REPO = 'https://github.com/x-zh666/xinjiaoyu-plus';
   // 多个更新源同时查询，取 versionCode 最大的结果，避免个别 CDN 节点缓存旧清单导致误报“已是最新”
   // jsDelivr 对 @main 分支指针有较长缓存，所以同时查询 GitHub API 和国内可访问的 GitHub 加速镜像（只读取公开的 version.json）
@@ -195,17 +220,26 @@
     bridge.logout(); K.del('profile');
     render();
   }
+  /* 判断是不是“登录/鉴权出了问题”。strict=true 只认明确的登录失效，用来决定要不要退回登录页 */
+  function looksAuth(r, strict) {
+    if (!r) return false;
+    if (r.code === 401 || r.code === 403 || r.status === 401 || r.status === 403) return true;
+    var m = String(r.msg || '').toLowerCase();
+    if (/token|登录|未登录|失效|过期|签名|安全码/.test(m)) return true;
+    return !strict && /鉴权|授权/.test(m);
+  }
   async function api(method, path, query, body) {
     var r;
     try { r = await bridge.call(method, path, query || null, body || null); }
     catch (e) { return { code: -1, msg: '网络不可用：' + (e && e.message ? e.message : e) }; }
-    if (r && (r.code === 401 || r.code === 403 || r.status === 401 || r.status === 403)) {
+    if (looksAuth(r, false)) {
+      // 令牌过期（常见于隔了一天才打开 App）：让原生用保存的账号密码重新登录，再重试一次
       var re = null;
       try { re = await bridge.relogin(); } catch (e) { }
       if (re && re.code === 200) {
         try { r = await bridge.call(method, path, query || null, body || null); } catch (e) { }
       }
-      if (r && (r.code === 401 || r.code === 403 || r.status === 401 || r.status === 403)) forceLogout('登录已过期，请重新登录');
+      if (looksAuth(r, true)) forceLogout('登录已过期，请重新登录');
     }
     return r || { code: -1, msg: '无响应' };
   }
@@ -371,6 +405,8 @@
       await loadYear(true);
       await Promise.all([loadExams(), loadHomework(1, false)]);
     } catch (e) { console.error(e); }
+    // 两个列表都没拿到数据，说明是网络或接口问题：给一句人话 + 重试按钮，而不是一直转骨架屏
+    S.loadErr = (!S.exams && !S.hw) ? '网络不太顺畅，请点重试再试一次' : '';
     if (seq === loadSeq) {
       S.loading = false;
       checkNewAndNotify();
@@ -434,17 +470,20 @@
   }
   function setLoginErr(msg) {
     S.loginErr = msg || '';
+    lastFullHtml = ''; // 直接改了 DOM，下一次 render 必须重建
     var el = document.getElementById('loginErr');
     if (el) { el.textContent = msg || ''; el.className = 'login-err' + (msg ? ' show' : ''); }
   }
   function setLoginBusy(busy) {
     S.logging = busy;
+    lastFullHtml = ''; // 直接改了 DOM，下一次 render 必须重建
     var b = document.getElementById('loginBtn'); if (!b) return;
     if (busy) { b.disabled = true; b.innerHTML = '<span class="ld"></span>登录中…'; }
     else { b.disabled = false; b.innerHTML = '登 录'; }
   }
   function toggleEye() {
     var inp = document.getElementById('loginPwd'); if (!inp) return;
+    lastFullHtml = '';
     var show = inp.type === 'password'; inp.type = show ? 'text' : 'password';
     var btn = document.querySelector('[data-act="eye"]'); if (btn) btn.innerHTML = show ? I.eyeOff : I.eye;
   }
@@ -498,6 +537,22 @@
     document.documentElement.classList.toggle('dark', !!S.dark);
     if (bridge.has('setTheme')) bridge.setTheme(!!S.dark);
   }
+  /* 「减少动态效果」：应用内开关，持久化；没手动选过时跟随系统设置 */
+  function sysReduceMotion() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  }
+  function applyMotion() {
+    document.documentElement.classList.toggle('reduce-motion', !!S.reduceMotion);
+    if (window.Motion && Motion.setReduce) Motion.setReduce(!!S.reduceMotion);
+  }
+  /* 字号：原生走 WebView 文字缩放（只放大文字、版式不变）；浏览器调试时用 zoom 兜底 */
+  function applyFont() {
+    var v = S.fontScale || 1;
+    try {
+      if (bridge.has('setFontScale')) bridge.setFontScale(v);
+      else if (app) app.style.zoom = (v === 1 ? '' : String(v));
+    } catch (e) { }
+  }
 
   /* ---------------- 页面：主框架 ---------------- */
   function greet() {
@@ -525,7 +580,7 @@
   }
   function switchTab(t) {
     if (!t) return;
-    if (S.tab === t && !S.detail && !S.analysis && !S.yearPick) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (S.tab === t && !S.detail && !S.analysis && !S.yearPick) { window.scrollTo({ top: 0, behavior: S.reduceMotion ? 'auto' : 'smooth' }); return; }
     S.tab = t; S.detail = null; S.hwDetail = null; S.viewer = null; S.about = false; S.analysis = null; S.yearPick = false;
     render(); window.scrollTo(0, 0);
   }
@@ -603,6 +658,44 @@
         : '<span class="noscore">未公布</span>') + '</div>' +
       '</div>';
   }
+  /* ---------------- 成绩变化标记：和上一次同学科、同类型的考试比 ---------------- */
+  var deltaMap = {}, deltaSrc = null;
+  function buildDelta() {
+    deltaMap = {};
+    var arr = (S.exams || []).slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+    var last = {};
+    arr.forEach(function (e) {
+      var k = (e.multi ? 'M' : 'S') + '|' + (e.typeName || '') + '|' + (e.multi ? '' : (e.courseName || ''));
+      var p = last[k];
+      if (p && p.id !== e.id) {
+        var d = { prevName: p.name, prevDate: p.date, score: null, cls: null, grd: null };
+        if (e.score != null && p.score != null && e.total === p.total) d.score = e.score - p.score;
+        if (e.classRank != null && p.classRank != null) d.cls = p.classRank - e.classRank;   // 正数 = 名次上升
+        if (e.gradeRank != null && p.gradeRank != null) d.grd = p.gradeRank - e.gradeRank;
+        if (d.score != null || d.cls != null) deltaMap[e.id] = d;
+      }
+      last[k] = e;
+    });
+  }
+  function ensureDelta() { if (deltaSrc !== S.exams) { buildDelta(); deltaSrc = S.exams; } }
+  function deltaChips(id) {
+    ensureDelta();
+    var d = deltaMap[id]; if (!d) return '';
+    var out = '';
+    if (d.score != null && Math.abs(d.score) >= 0.05) out += '<span class="dl ' + (d.score > 0 ? 'up' : 'down') + '">分 ' + (d.score > 0 ? '+' : '−') + fmt(Math.abs(d.score)) + '</span>';
+    if (d.cls != null && d.cls !== 0) out += '<span class="dl ' + (d.cls > 0 ? 'up' : 'down') + '">班排 ' + (d.cls > 0 ? '↑' : '↓') + Math.abs(d.cls) + '</span>';
+    return out;
+  }
+  function deltaLine(ex) {
+    ensureDelta();
+    var d = deltaMap[ex.id]; if (!d) return '';
+    var parts = [];
+    if (d.score != null) parts.push('分数 ' + (d.score > 0 ? '+' : (d.score < 0 ? '−' : '±')) + fmt(Math.abs(d.score)));
+    if (d.cls != null) parts.push('班排 ' + (d.cls > 0 ? '↑' + d.cls : (d.cls < 0 ? '↓' + Math.abs(d.cls) : '持平')));
+    if (d.grd != null) parts.push('年排 ' + (d.grd > 0 ? '↑' + d.grd : (d.grd < 0 ? '↓' + Math.abs(d.grd) : '持平')));
+    if (!parts.length) return '';
+    return '<div class="rh-delta">较上次（' + esc(mdShort(d.prevDate)) + ' ' + esc(String(d.prevName).slice(0, 12)) + '）：' + parts.join(' · ') + '</div>';
+  }
   function examRow(ex) {
     var rate = ex.total ? Math.max(0, Math.min(100, ex.score / ex.total * 100)) : 0;
     var avgRate = (ex.total && ex.classAvg != null) ? Math.max(0, Math.min(100, ex.classAvg / ex.total * 100)) : null;
@@ -619,6 +712,7 @@
       '<span>' + esc(ex.multi ? (ex.courses + ' 科 · 总分') : ex.courseName) + '</span>' +
       (ex.classRank != null ? '<span>班排 #' + ex.classRank + '</span>' : '') +
       (ex.gradeRank != null ? '<span>年排 #' + ex.gradeRank + '</span>' : '') +
+      deltaChips(ex.id) +
       '<span class="pinbtn' + (pinned ? ' on' : '') + '" data-act="pin" data-id="' + esc(ex.id) + '">' + (pinned ? '★ 已置顶' : '☆ 置顶') + '</span>' +
       '</div></div>' +
       '<div class="ex-score"><b>' + fmt(ex.score) + '</b><i>/ ' + fmt(ex.total) + '</i></div>' +
@@ -632,6 +726,7 @@
     var h = '<header class="hd"><div><p class="hd-hi">' + greet() + '，' + esc(p.name) + '</p><p class="hd-sub">' + esc(p.schoolName) + ' · ' + esc(p.gradeName) + esc(p.className) + '</p></div>' +
       '<button class="icon-btn' + (S.loading ? ' spin' : '') + '" data-act="refresh">' + I.refresh + '</button></header>';
     if (!exams && !hw) {
+      if (S.loadErr) return h + errCard(S.loadErr, 'refresh');
       h += '<div class="skel sk-card" style="height:212px"></div><div class="stat3">' +
         '<div class="skel" style="height:74px;border-radius:18px"></div><div class="skel" style="height:74px;border-radius:18px"></div><div class="skel" style="height:74px;border-radius:18px"></div></div>' +
         '<div class="sec"><div class="skel" style="height:20px;width:90px;margin-bottom:10px"></div>' + skelRows(3) + '</div>';
@@ -694,7 +789,7 @@
     var exams = S.exams;
     var h = '<header class="hd"><div><h2>成绩</h2><p class="hd-sub">' + (exams ? exams.length + ' 次考试' : '加载中…') + ' · ' + esc((S.year || {}).name || S.profile.schoolYearName || '') + ' 学年</p></div>' +
       '<button class="icon-btn' + (S.loading ? ' spin' : '') + '" data-act="refresh">' + I.refresh + '</button></header>';
-    if (!exams) return h + '<div class="skel sk-card" style="height:200px"></div>' + skelRows(4);
+    if (!exams) return h + (S.loadErr ? errCard(S.loadErr, 'refresh') : '<div class="skel sk-card" style="height:200px"></div>' + skelRows(4));
     if (!exams.length) return h + '<div class="card empty"><b>暂无考试记录</b>老师公布成绩后会出现在这里</div>';
     h += '<div class="tool-row"><div class="search-box"><span class="si">' + I.search + '</span><input id="examSearch" type="search" placeholder="搜索考试名称 / 科目" value="' + esc(S.examQuery || '') + '" autocomplete="off"></div>' +
       '<button class="tool-btn" data-act="exportCsv">' + I.down + ' CSV</button></div>';
@@ -711,17 +806,18 @@
     var ex = null, arr = S.exams || [];
     for (var i = 0; i < arr.length; i++) if (String(arr[i].id) === String(id)) ex = arr[i];
     if (!ex) return;
-    S.detail = { type: 'exam', exam: ex, loading: false, err: '' };
+    S.detail = { type: 'exam', exam: ex, loading: true, err: '' };
     S.hwDetail = null; S.viewer = null; S.about = false; S.analysis = null; S.yearPick = false;
     S.examSel = '1'; S.examReport = null; S.examQs = {}; S.examQErr = {}; S.examX = {}; S.examQFilter = 'all';
     var cached = reportOf(ex.id);
     if (cached && !cached.empty) S.examReport = cached;
     render(); window.scrollTo(0, 0); lastViewKey = currentKey();
-    loadExamReport(ex);
+    loadExamReport(ex, true);
   }
-  async function loadExamReport(ex) {
+  async function loadExamReport(ex, noRender) {
     var d = S.detail; if (!d || d.type !== 'exam' || d.exam.id !== ex.id) return;
-    d.loading = true; d.err = ''; render();
+    d.loading = true; d.err = '';
+    if (!noRender) render();   // 刚从 openExam 渲染过（已是加载态）就不再重绘一次，避免入场动画被冲掉
     var r = await api('POST', '/api/v3/server_exam_report/report/student/studentScore', null, { examId: ex.id, studentId: S.profile.studentId });
     if (!S.detail || S.detail.type !== 'exam' || S.detail.exam.id !== ex.id) return;
     d.loading = false;
@@ -735,7 +831,7 @@
     } else if (r.code === 200) {
       d.err = '老师暂未公布本次考试的成绩'; S.examReport = null; render();
     } else {
-      d.err = r.msg || ('加载失败（' + (r.code || '?') + '）'); render();
+      d.err = friendlyMsg(r.msg, '成绩报告加载失败'); render();
     }
   }
   function selectCourse(cid) {
@@ -760,7 +856,7 @@
       var qs = r.data.map(normExamQ).sort(function (a, b) { return a.order - b.order; });
       S.examQs[cid] = qs; delete S.examQErr[cid]; K.set(key, { at: Date.now(), data: qs });
     } else {
-      S.examQErr[cid] = r.msg || '加载失败';
+      S.examQErr[cid] = friendlyMsg(r.msg, '逐题数据加载失败');
     }
     render();
   }
@@ -932,6 +1028,7 @@
     return '<div class="rpt-hero">' +
       '<div class="rh-top"><span class="rh-type">' + esc(ex.typeName || '考试') + '</span><span class="rh-date">' + esc(ex.date) + '</span></div>' +
       '<div class="rh-name">' + esc(ex.name) + '</div>' +
+      deltaLine(ex) +
       '<div class="rh-main"><div class="rh-score"><b>' + fmt(t.score) + '</b><span>/ ' + fmt(t.totalScore) + '</span></div>' +
       '<div class="rh-side">' +
       '<div><small>班级排名</small><b>' + (t.classRank != null ? t.classRank : '--') + '<i>名</i></b></div>' +
@@ -1107,19 +1204,39 @@
     var all = S.hw;
     var h = '<header class="hd"><div><h2>作业</h2><p class="hd-sub">' + (all ? (S.hwTotal + ' 条记录') : '加载中…') + (all && all.length ? ' · 平均得分率 ' + pct(avg(all.filter(function (x) { return x.show && x.max > 0; }).map(function (x) { return x.score / x.max; }))) : '') + '</p></div>' +
       '<button class="icon-btn' + (S.loading ? ' spin' : '') + '" data-act="refresh">' + I.refresh + '</button></header>';
-    if (!all) return h + '<div class="skel" style="height:38px;border-radius:20px;margin-bottom:12px"></div>' + skelRows(6);
+    if (!all) return h + (S.loadErr ? errCard(S.loadErr, 'refresh') : '<div class="skel" style="height:38px;border-radius:20px;margin-bottom:12px"></div>' + skelRows(6));
     if (!all.length) return h + '<div class="card empty"><b>还没有作业记录</b>老师批改的作业会出现在这里</div>';
     var counts = {};
     all.forEach(function (x) { counts[x.course] = (counts[x.course] || 0) + 1; });
     var courses = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
+    h += '<div class="tool-row"><div class="search-box"><span class="si">' + I.search + '</span><input id="hwSearch" type="search" placeholder="搜索作业名称 / 科目" value="' + esc(S.hwQuery || '') + '" autocomplete="off"></div></div>';
     h += '<div class="chips"><button class="chip' + (S.filterCourse === 'all' ? ' on' : '') + '" data-act="hwfilter" data-c="all">全部 ' + S.hwTotal + '</button>' +
       courses.map(function (c) { return '<button class="chip' + (S.filterCourse === c ? ' on' : '') + '" data-act="hwfilter" data-c="' + esc(c) + '">' + esc(c) + ' ' + counts[c] + (S.hw.length < S.hwTotal ? '+' : '') + '</button>'; }).join('') + '</div>';
-    var list = S.filterCourse === 'all' ? all : all.filter(function (x) { return x.course === S.filterCourse; });
-    var shown = list.slice(0, S.hwLimit);
-    h += shown.map(hwCard).join('');
-    if (shown.length < list.length) h += '<button class="more" data-act="hwMore">展开剩余 ' + (list.length - shown.length) + ' 条</button>';
-    else if (all.length < S.hwTotal) h += '<button class="more" data-act="hwMore">加载更多（已显示 ' + all.length + ' / ' + S.hwTotal + '）</button>';
+    h += '<div class="chips range"><button class="chip' + (S.hwRange === 'all' ? ' on' : '') + '" data-act="hwrange" data-r="all">全部时间</button>' +
+      '<button class="chip' + (S.hwRange === '7' ? ' on' : '') + '" data-act="hwrange" data-r="7">近 7 天</button>' +
+      '<button class="chip' + (S.hwRange === '30' ? ' on' : '') + '" data-act="hwrange" data-r="30">近 30 天</button></div>';
+    h += '<div id="hwList">' + hwListHtml() + '</div>';
     return h;
+  }
+  /* 作业列表：科目筛选 + 时间范围 + 关键词，搜索时只换列表不整页重绘 */
+  function hwFiltered() {
+    var all = S.hw || [];
+    var list = S.filterCourse === 'all' ? all : all.filter(function (x) { return x.course === S.filterCourse; });
+    if (S.hwRange === '7' || S.hwRange === '30') {
+      var lim = addDays(todayStr(), S.hwRange === '7' ? -7 : -30);
+      list = list.filter(function (x) { return String(x.date) >= lim; });
+    }
+    var q = (S.hwQuery || '').trim().toLowerCase();
+    if (q) list = list.filter(function (x) { return (String(x.name) + ' ' + String(x.course)).toLowerCase().indexOf(q) >= 0; });
+    return list;
+  }
+  function hwListHtml() {
+    var all = S.hw || [];
+    var list = hwFiltered(), shown = list.slice(0, S.hwLimit);
+    var html = shown.length ? shown.map(hwCard).join('') : '<div class="card empty"><b>没有匹配的作业</b>换个关键词或时间范围试试</div>';
+    if (shown.length < list.length) html += '<button class="more" data-act="hwMore">展开剩余 ' + (list.length - shown.length) + ' 条</button>';
+    else if (all.length < S.hwTotal) html += '<button class="more" data-act="hwMore">加载更多（已显示 ' + all.length + ' / ' + S.hwTotal + '）</button>';
+    return html;
   }
   function hwCard(h) {
     var c = colorOf(h.course);
@@ -1138,7 +1255,7 @@
   }
   async function moreHw() {
     var all = S.hw || [];
-    var list = S.filterCourse === 'all' ? all : all.filter(function (x) { return x.course === S.filterCourse; });
+    var list = hwFiltered();
     if (S.hwLimit < list.length) { S.hwLimit += 20; render(); return; }
     if (all.length < S.hwTotal) {
       toast('加载中…');
@@ -1152,7 +1269,7 @@
     var h = null, arr = S.hw || [];
     for (var i = 0; i < arr.length; i++) if (String(arr[i].id) === String(id)) h = arr[i];
     if (!h) return;
-    S.hwDetail = { hw: h, items: null, loading: false, err: '', cmp: null };
+    S.hwDetail = { hw: h, items: null, loading: !!(h.show && h.isSetScore), err: '', cmp: null };
     S.detail = null; S.viewer = null;
     S.hwQFilter = 'all';
     if (h.show && h.isSetScore) {
@@ -1162,7 +1279,7 @@
       if (cc && cc.data) S.hwDetail.cmp = cc.data;
     }
     render(); window.scrollTo(0, 0); lastViewKey = currentKey();
-    if (h.show && h.isSetScore) { loadHwDetail(); loadHwCmp(h); }
+    if (h.show && h.isSetScore) { loadHwDetail(false, true); loadHwCmp(h); }
   }
   async function loadHwCmp(h, force) {
     if (!h.show || !h.isSetScore) return;
@@ -1193,12 +1310,13 @@
     var c = cmp && cmp[String(x.no)];
     return c ? c.avg : null;
   }
-  async function loadHwDetail(force) {
+  async function loadHwDetail(force, noRender) {
     var d = S.hwDetail; if (!d) return;
     var h = d.hw;
     if (!h.show || !h.isSetScore) return;
     if (force) d.items = null;
-    d.loading = true; d.err = ''; render();
+    d.loading = true; d.err = '';
+    if (!noRender) render();   // 刚从 openHw 渲染过（已是加载态）就不再重绘一次，避免入场动画被冲掉
     var r = await api('GET', '/api/v3/server_homework/homework/answer/sheet/student/questions/answer',
       { answerSheetId: h.sheet, studentId: S.profile.studentId, templateId: h.tpl }, null);
     if (!S.hwDetail || S.hwDetail.hw.id !== h.id) return;
@@ -1207,7 +1325,7 @@
       var items = r.data.map(normHwQ).sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
       d.items = items; K.set(ck('hwans:' + h.id), { at: Date.now(), data: items });
     } else {
-      d.err = r.msg || ('加载失败（' + (r.code || '?') + '）');
+      d.err = friendlyMsg(r.msg, '作业逐题数据加载失败');
     }
     render();
   }
@@ -1315,21 +1433,22 @@
     return null;
   }
   function openAna(tab) {
-    S.analysis = { tab: tab || 'trend', subject: '总分', mode: 'rate', cmpA: '', cmpB: '', typeSubject: '', goalScore: '', goalRank: '', goalRes: null, ready: false, loading: false, progress: '' };
+    S.analysis = { tab: tab || 'trend', subject: '总分', mode: 'rate', cmpA: '', cmpB: '', typeSubject: '', goalScore: '', goalRank: '', goalRes: null, ready: false, loading: true, progress: '' };
     S.detail = null; S.hwDetail = null; S.viewer = null; S.about = false; S.yearPick = false;
     render(); window.scrollTo(0, 0);
-    ensureAnalysisData();
+    ensureAnalysisData(true);
   }
-  async function ensureAnalysisData() {
+  async function ensureAnalysisData(first) {
     var a = S.analysis; if (!a) return;
-    if (a.loading) return;
+    if (a.loading && !first) return;
     var need = (S.exams || []).filter(function (e) { return !reportOf(e.id); });
     if (!need.length) {
-      a.ready = true; render();
+      a.loading = false; a.ready = true; render();
       if (S.analysis === a && a.tab === 'type') ensureTypeScan(a.typeSubject);
       return;
     }
-    a.loading = true; a.progress = '0/' + need.length; render();
+    a.loading = true; a.progress = '0/' + need.length;
+    if (!first) render();   // 刚从 openAna 渲染过（已是加载态）就不再重绘一次，避免入场动画被冲掉
     try {
       await loadReports(S.exams || [], function (d, t) {
         if (S.analysis === a) { a.progress = d + '/' + t; render(); }
@@ -1527,7 +1646,7 @@
     if (!st || (!st.types && st.loading)) {
       return h + '<div class="card empty" style="padding:30px 20px"><b>正在统计「' + esc(a.typeSubject) + '」的题型得分率…</b><span class="dim" style="font-size:13px;display:block;margin-top:6px">' + (st && st.total ? ('已读 ' + st.done + ' / ' + st.total + ' 份试卷') : '准备中') + '</span><div class="skel" style="height:8px;border-radius:6px;margin-top:16px"></div></div>' + skelRows(3);
     }
-    if (st.err) return h + '<div class="card empty"><b>统计失败</b>' + esc(st.err) + '</div>';
+    if (st.err) return h + '<div class="card empty"><b>统计失败</b>' + esc(friendlyMsg(st.err, '题型统计没跑完，请重试')) + '<button class="err-btn" data-act="anaRefresh">重试</button></div>';
     if (!st.types || !st.types.length) return h + '<div class="card empty"><b>还没有「' + esc(a.typeSubject) + '」的逐题数据</b>等老师上传带逐题批改的考试或作业后再来看看</div>';
     h += '<section class="card"><div class="card-h"><h3>' + esc(a.typeSubject) + ' · 题型得分率</h3><span class="dim" style="font-size:12px">' + st.total + ' 份试卷</span></div>';
     h += st.types.map(function (t) {
@@ -1706,7 +1825,7 @@
     var s = document.getElementById('goalScore'), r = document.getElementById('goalRank');
     a.goalScore = s ? s.value.trim() : ''; a.goalRank = r ? r.value.trim() : '';
     a.goalRes = calcGoal(a); render();
-    setTimeout(function () { var el = document.querySelector('.goal-res'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 80);
+    setTimeout(function () { var el = document.querySelector('.goal-res'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: S.reduceMotion ? 'auto' : 'smooth', block: 'start' }); }, 80);
   }
   function viewAnalysis() {
     var a = S.analysis;
@@ -1941,6 +2060,11 @@ function drawExamCard(ex, rep) {
     h += '<div class="set-title">显示与提醒</div>' +
       '<div class="menu set-menu" style="background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:14px">' +
       '<div class="mrow"><span class="mi">' + I.moon + ' 深色模式</span><button class="switch' + (S.dark ? ' on' : '') + '" data-act="toggleDark" aria-label="深色模式"><i></i></button></div>' +
+      '<div class="mrow"><span class="mi">' + I.spark + ' 减少动态效果</span><button class="switch' + (S.reduceMotion ? ' on' : '') + '" data-act="toggleMotion" aria-label="减少动态效果"><i></i></button></div>' +
+      '<div class="mrow-note">关闭页面转场、入场动画、数字滚动等动效，界面切换直接到位；不喜欢动效或设备较卡时推荐开启。</div>' +
+      '<div class="mrow"><span class="mi">' + I.cal + ' 字号</span><div class="seg">' +
+      [[1, '标准'], [1.12, '大'], [1.25, '更大']].map(function (f) { return '<button class="' + (Math.abs(S.fontScale - f[0]) < 0.01 ? 'on' : '') + '" data-act="fontScale" data-v="' + f[0] + '">' + f[1] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="mrow-note">只放大文字、版式不变；看不太清的时候可以调大。</div>' +
       '<div class="mrow"><span class="mi">' + I.bell + ' 新成绩通知</span><button class="switch' + (S.notifyOn ? ' on' : '') + '" data-act="toggleNotify" aria-label="新成绩通知"><i></i></button></div>' +
       '<div class="mrow-note">开启后，前台会即时提醒，后台约每 30 分钟检查一次，有新的成绩或作业会发系统通知。' +
       (S.notifyOn && S.notifyGranted === false ? '<b class="warn-t">当前未获得系统通知权限，请在系统设置中允许「新教育++」发送通知。</b>' : '') + '</div>' +
@@ -2056,16 +2180,80 @@ function drawExamCard(ex, rep) {
     if (!S.updShow || !updAvailable()) return '';
     var notes = (u.notes || []).map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('');
     var size = u.size ? (' · ' + (u.size / 1024).toFixed(0) + ' KB') : '';
+    var dl = S.updDl, busy = !!(dl && dl.on);
+    var inApp = bridge.has('installApk');
     return '<div class="upd-mask" data-act="updMask"><div class="upd-dlg" role="dialog" aria-modal="true">' +
       '<div class="upd-badge">发现新版本</div>' +
       '<div class="upd-title">v' + esc(u.versionName || '') + '</div>' +
       '<div class="upd-sub">当前 v' + APP_VER + (u.publishedAt ? ' · ' + esc(u.publishedAt) + ' 发布' : '') + size + '</div>' +
       (notes ? '<ul class="upd-notes">' + notes + '</ul>' : '') +
-      '<div class="upd-btns"><button class="upd-later" data-act="updLater">稍后再说</button><button class="upd-go" data-act="updGo">立即更新</button></div>' +
+      (busy
+        ? '<div class="upd-prog"><div class="upd-bar"><i style="width:' + (dl.pct || 0) + '%"></i></div><span>' + (dl.pct > 0 ? '正在下载 ' + dl.pct + '%' : '正在连接…') + '</span></div>'
+        : (dl && dl.err ? '<div class="upd-err">' + esc(dl.err) + '</div>' : '')) +
+      '<div class="upd-btns"><button class="upd-later" data-act="updLater"' + (busy ? ' disabled' : '') + '>稍后再说</button>' +
+      '<button class="upd-go" data-act="updGo"' + (busy ? ' disabled' : '') + '>' + (busy ? '下载中…' : '立即更新') + '</button></div>' +
       '<button class="upd-copy" data-act="updCopy">下载不顺？复制下载链接</button>' +
-      '<div class="upd-tip">「立即更新」会调用系统浏览器下载新安装包，下载完点开安装即可。签名与当前版本一致，可直接覆盖安装，数据不会丢失。</div>' +
+      '<div class="upd-tip">' + (inApp
+        ? '点「立即更新」会在应用内下载并直接拉起安装（首次需要允许「安装未知应用」）。签名与当前版本一致，可直接覆盖安装，数据不会丢失。'
+        : '「立即更新」会调用系统浏览器下载新安装包，下载完点开安装即可。签名与当前版本一致，可直接覆盖安装，数据不会丢失。') + '</div>' +
       '</div></div>';
   }
+  /* 应用内下载更新：原生下载 APK → 直接拉起系统安装；失败时提示原因并保留弹窗 */
+  var updBusy = false;
+  function startUpdate() {
+    if (updBusy) return;
+    var cands = updApkCandidates();
+    if (!cands.length) { toast('更新地址缺失，请稍后再试'); return; }
+    if (!bridge.has('installApk')) { browserUpdate(cands); return; }
+    updBusy = true;
+    S.updDl = { on: true, pct: 0, err: '' }; render();
+    var res = null;
+    bridge.installApk(cands, (S.updInfo && S.updInfo.apkName) || '').then(function (x) { res = x; },
+      function (e) { res = { code: -1, msg: '下载失败：' + (e && e.message ? e.message : e) }; })
+      .then(function () {
+        updBusy = false;
+        if (res && res.code === 200) {
+          S.updDl = { on: false, pct: 100, err: '' };
+          S.updShow = false; render();
+          toast('安装包已下载完成，请在弹出的界面完成安装');
+        } else {
+          // code -2 是「需要先开未知来源权限」，原文提示更有用，不要翻译
+          var msg = (res && res.code === -2) ? String(res.msg) : friendlyMsg(res && res.msg, '更新下载失败，请重试');
+          S.updDl = { on: false, pct: 0, err: msg }; render();
+          toast(msg);
+        }
+      });
+  }
+  /* 兜底：没有原生下载能力时（浏览器调试 / 很旧的壳）仍走浏览器下载 */
+  function browserUpdate(cands) {
+    toast('正在确认下载链接…');
+    (async function () {
+      var chosen = '';
+      for (var ci = 0; ci < cands.length && !chosen; ci++) {
+        try {
+          var cr = await bridge.httpGet(cands[ci]);
+          if (cr && cr.code === 200 && cr.body && cr.body.length > 500) chosen = cands[ci];
+        } catch (ce) { }
+      }
+      if (chosen) {
+        S.updInfo.apkUrl = chosen;
+        openUrl(chosen);
+        toast('已调起浏览器下载新版本，下载完成后点开安装');
+      } else {
+        toast('下载链接暂时不可用，请稍后重试，或复制链接到浏览器打开');
+      }
+    })();
+  }
+  /* 原生下载进度回调：只改进度条，不整页重绘 */
+  window.__updProgress = function (p) {
+    try {
+      if (!S.updDl || !S.updDl.on) return;
+      S.updDl.pct = Math.max(0, Math.min(100, p | 0));
+      var bar = document.querySelector('.upd-bar i'), lab = document.querySelector('.upd-prog span');
+      if (bar && lab) { bar.style.width = S.updDl.pct + '%'; lab.textContent = '正在下载 ' + S.updDl.pct + '%'; }
+      else render();
+    } catch (e) { }
+  };
   function viewAbout() {
     var h = '<div class="page about">' +
       '<div class="topbar"><button class="icon-btn" data-act="back">' + I.back + '</button><div class="tb-title">关于与免责声明</div><span style="width:36px"></span></div>' +
@@ -2092,21 +2280,24 @@ function drawExamCard(ex, rep) {
       PRIVACY_ITEMS.map(function (c) { return '<div class="cl"><div class="cl-t"><i>·</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
       '<section class="card about-card"><h3>更新内容</h3><ul class="why-list">' +
-      '<li><b>检查更新更稳</b>：同时查询 GitHub API、国内加速镜像和 jsDelivr 等多个更新源，取最高版本，避免个别 CDN 节点缓存旧清单导致误报「已是最新版本」；下载安装包也只从内置的可信镜像地址获取，并自动挑选可用的下载镜像。</li>' +
-      '<li><b>开源</b>：完整源码公开在 GitHub（x-zh666/xinjiaoyu-plus），「开源说明」放在关于页最底部，点击可展开查看仓库并一键打开或复制地址，平时不占位置。</li>' +
-      '<li><b>自动检测更新</b>：启动时自动检查新版本（每 12 小时最多一次），发现更新会弹窗说明更新内容和大小，点「立即更新」下载安装；关于页也可手动「检查更新」。</li>' +
-      '<li><b>联系与反馈</b>：关于页新增开发者 QQ 群（1141665008），支持「一键加群」和「复制群号」，欢迎反馈建议、Bug，或就不当之处 / 停止传播直接联系我。</li>' +
-      '<li><b>班级成绩分布</b>：单科报告新增班级分数段柱状图（高亮你所在的一档），以及本班 / 年级四分位箱线定位，一眼看出自己处在什么位置。</li>' +
-      '<li><b>得分差对比</b>：每道题都和班级平均分比，标出“低于班均 / 高于班均多少分”，并汇总拉分最多、领先最多的题；支持一键筛选“低于班均”的题。</li>' +
-      '<li><b>优秀卷面参考</b>：主观题旁可直接翻看同场考试的优秀作答原图。</li>' +
-      '<li><b>作业班级对比</b>：作业逐题显示班级平均分与差值，同样支持筛选“低于班均”的题。</li>' +
+      '<li><b>应用内下载更新</b>：点「立即更新」直接在 App 内下载安装包并拉起系统安装，带下载进度；首次需要允许「安装未知应用」，下载不顺时仍可复制链接用浏览器下载。</li>' +
+      '<li><b>成绩变化标记</b>：成绩列表和报告顶部显示与上一次同学科、同类型考试相比的分数增减，以及班排 / 年排变化。</li>' +
+      '<li><b>作业搜索与时间筛选</b>：作业页可按名称 / 科目搜索，并按「全部时间 / 近 7 天 / 近 30 天」筛选。</li>' +
+      '<li><b>下拉刷新</b>：首页和列表页在顶部下拉即可刷新当前页。</li>' +
+      '<li><b>字号调节</b>：「我的」里可选标准 / 大 / 更大，只放大文字、版式不变。</li>' +
+      '<li><b>错误提示统一</b>：加载失败不再直接甩服务器原文，改成一句说明加「重试」按钮；断网时不会一直转圈。</li>' +
+      '<li><b>图片本地缓存</b>：原卷与作答图改为下载到本地缓存后读取，大图更快、更省内存。</li>' +
+      '<li><b>稳定性修复</b>：修复详情页加载时反复闪烁；修复侧边滑动返回会直接退出 App；修复隔一天再打开提示「请重新登录」；网页异常白屏时自动恢复。</li>' +
+      '<li><b>减少动态效果</b>：新增开关，关闭页面转场、入场动画、数字滚动等动效；没手动选过时跟随系统设置。</li>' +
+      '<li><b>开源</b>：完整源码公开在 GitHub（x-zh666/xinjiaoyu-plus），「开源说明」放在关于页最底部，点击可展开查看仓库并一键打开或复制地址。</li>' +
+      '<li><b>联系与反馈</b>：关于页有开发者 QQ 群（1141665008），支持「一键加群」和「复制群号」，欢迎反馈建议、Bug，或就不当之处 / 停止传播直接联系我。</li>' +
       '</ul></section>' +
       '<section class="card about-card"><h3>应用信息</h3><div class="kv about-kv">' +
       '<div class="krow"><span>应用名称</span><b>新教育++（非官方）</b></div>' +
-      '<div class="krow"><span>版本</span><b>v' + APP_VER + '（2026-12-26）</b></div>' +
+      '<div class="krow"><span>版本</span><b>v' + APP_VER + '（2026-12-27）</b></div>' +
       '<div class="krow"><span>包名</span><b>com.xinjiaoyu.plus</b></div>' +
       '<div class="krow"><span>数据来源</span><b>www.xinjiaoyu.com 网页端接口</b></div>' +
-      '<div class="krow"><span>申请权限</span><b>联网、网络状态、通知（可选）、存储（保存成绩单图片）</b></div>' +
+      '<div class="krow"><span>申请权限</span><b>联网、网络状态、通知（可选）、存储（保存成绩单图片）、安装应用（仅用于应用内更新）</b></div>' +
       '<div class="krow"><span>技术实现</span><b>Android WebView + 原生接口桥</b></div>' +
       '<div class="krow"><span>检查更新</span><b><button class="upd-check' + (updAvailable() ? ' has' : '') + '" data-act="checkUpd">' + (S.updChecking ? '检查中…' : (updAvailable() ? '发现 v' + esc(S.updInfo.versionName) + '，点击查看' : '检查更新')) + '</button></b></div>' +
       '</div></section>' +
@@ -2117,7 +2308,7 @@ function drawExamCard(ex, rep) {
         '<div class="qq-btns"><button class="qq-join" data-act="openRepo">在浏览器打开</button><button class="qq-copy" data-act="copyRepo">复制仓库地址</button></div></div>' +
         '<p class="contact-p">仓库里有全部源码（Android WebView + 原生 Java 桥）和构建说明，App 的自动检测更新也通过这个仓库的 version.json 与 apk 目录分发。发现 Bug、有想法，或认为哪里不妥，欢迎提 Issue 或在 QQ 群（1141665008）联系我。</p>' +
       '</div>' : '') + '</section>' +
-      '<p class="foot-note">最后更新：2026-12-26<br>继续使用即表示你已阅读并同意以上条款</p>' +
+      '<p class="foot-note">最后更新：2026-12-27<br>继续使用即表示你已阅读并同意以上条款</p>' +
       '</div>';
     return h;
   }
@@ -2162,6 +2353,7 @@ function drawExamCard(ex, rep) {
     s += '|t' + S.trendMode + '|f' + S.filterCourse;
     return s;
   }
+  var lastFullHtml = '';
   function render() {
     var hadSkel = !!app.querySelector('.skel');
     var prevKey = lastViewKey, prevSub = lastSubKey;
@@ -2176,8 +2368,23 @@ function drawExamCard(ex, rep) {
     var sub = subKeyOf();
     var same = key === lastViewKey;
     var keepY = same ? window.scrollY : 0;
+    var full = html + viewViewer() + viewUpdate();
+    // 内容完全没变就不动 DOM：加载期间会多次 render()，反复重建 DOM 会让图片重新加载、输入框失焦、动画重播
+    if (same && full === lastFullHtml) { lastSubKey = sub; syncTabbar(); return; }
+    lastFullHtml = full;
+    // 复用已经加载完成的图片节点：重绘时不再重新请求/解码，图片不会闪一下
+    var pool = {}, olds = app.querySelectorAll('img');
+    for (var i = 0; i < olds.length; i++) { var os = olds[i].getAttribute('data-origin') || olds[i].getAttribute('src'); if (os && !pool[os]) pool[os] = olds[i]; }
     app.classList.remove('mv-in'); // 先清掉上一次的入场标记，避免同一页面内重绘时重复播放动画
-    app.innerHTML = html + viewViewer() + viewUpdate();
+    app.innerHTML = full;
+    var news = app.querySelectorAll('img');
+    for (var j = 0; j < news.length; j++) {
+      var np = news[j];
+      if (np.closest && np.closest('.viewer')) continue;      // 查看器里的图有缩放内联样式，不能替换
+      var ns = np.getAttribute('src'), old = ns && pool[ns];
+      if (!old || !old.complete || !old.naturalWidth) continue;
+      try { old.className = np.className; old.alt = np.alt; np.replaceWith(old); } catch (e) { }
+    }
     syncTabbar();
     if (window.Motion) Motion.onRender(app, { key: key, prevKey: prevKey, sub: sub, prevSub: prevSub, same: same, fromSkel: hadSkel, viewer: !!S.viewer });
     lastViewKey = key; lastSubKey = sub;
@@ -2198,17 +2405,25 @@ function drawExamCard(ex, rep) {
   }
   window.__handleBack = function () { return goBack(); };
 
-  /* 图片加载失败时，走原生桥拉取（带 Referer，绕开格式/防盗链问题） */
+  /* 图片加载失败时走原生桥：一级走本地缓存（content://，不占内存），二级退回 base64 */
   window.__imgErr = function (img) {
     try {
-      if (!img || img.getAttribute('data-fb') === '1') { if (img) img.style.opacity = '.3'; return; }
-      img.setAttribute('data-fb', '1');
-      var url = img.getAttribute('src');
-      if (!url || url.indexOf('http') !== 0) return;
-      bridge.image(url).then(function (r) {
-        if (r && r.code === 200 && r.data) { img.src = r.data; img.style.opacity = '1'; }
-        else img.style.opacity = '.3';
-      }).catch(function () { img.style.opacity = '.3'; });
+      if (!img) return;
+      var step = img.getAttribute('data-fb') || '0';
+      if (step === '2' || step === '3') { img.style.opacity = '.3'; return; }
+      var url = img.getAttribute('data-origin') || img.getAttribute('src');
+      if (!url || url.indexOf('http') !== 0) { img.style.opacity = '.3'; return; }
+      img.setAttribute('data-origin', url); // 记下原始地址，重绘时好把已经加载好的这张图复用回去
+      var useData = (step === '1') && bridge.has('getImageData');   // 原生方法名是 getImageData
+      if (step === '1' && !useData) { img.style.opacity = '.3'; return; }
+      img.setAttribute('data-fb', step === '0' ? '1' : '2');
+      var fn = useData ? bridge.imageData : bridge.image;
+      fn(url).then(function (r) {
+        if (r && r.code === 200 && r.data) {
+          img.onerror = function () { window.__imgErr(img); };   // 这一级还是失败 → 再降一级
+          img.src = r.data; img.style.opacity = '1';
+        } else window.__imgErr(img);
+      }).catch(function () { window.__imgErr(img); });
     } catch (e) { }
   };
 
@@ -2238,6 +2453,16 @@ function drawExamCard(ex, rep) {
       else if (act === 'yearPick') { S.yearPick = true; render(); window.scrollTo(0, 0); }
       else if (act === 'pickYear') { pickYear(el.getAttribute('data-name')); }
       else if (act === 'toggleDark') { S.dark = !S.dark; K.set('dark', S.dark ? 1 : 0); applyTheme(); render(); }
+      else if (act === 'toggleMotion') {
+        S.reduceMotion = !S.reduceMotion; K.set('reduceMotion', S.reduceMotion ? 1 : 0);
+        applyMotion(); render();
+        toast(S.reduceMotion ? '已开启减少动态效果' : '已恢复动效');
+      }
+      else if (act === 'fontScale') {
+        var fv = parseFloat(el.getAttribute('data-v')) || 1;
+        S.fontScale = fv; K.set('fontScale', fv); applyFont(); render();
+        toast(fv === 1 ? '已恢复标准字号' : '字号已调大');
+      }
       else if (act === 'copyQQ') { copyText(QQ_GROUP); }
       else if (act === 'openRepo') { openUrl(GITHUB_REPO); }
       else if (act === 'copyRepo') { copyText(GITHUB_REPO); }
@@ -2245,27 +2470,10 @@ function drawExamCard(ex, rep) {
       else if (act === 'checkUpd') { checkUpdate(true); }
       else if (act === 'updLater' || act === 'updMask') {
         if (act === 'updMask' && e.target !== el) return;
+        if (S.updDl && S.updDl.on) return;            // 正在下载，别把弹窗关掉
         S.updShow = false; if (S.updInfo) K.set('updSkip', S.updInfo.versionCode); render();
       } else if (act === 'updGo') {
-        var cands = updApkCandidates();
-        if (!cands.length) { toast('更新地址缺失，请稍后再试'); return; }
-        toast('正在确认下载链接…');
-        (async function () {
-          var chosen = '';
-          for (var ci = 0; ci < cands.length && !chosen; ci++) {
-            try {
-              var cr = await bridge.httpGet(cands[ci]);
-              if (cr && cr.code === 200 && cr.body && cr.body.length > 500) chosen = cands[ci];
-            } catch (ce) { }
-          }
-          if (chosen) {
-            S.updInfo.apkUrl = chosen;
-            openUrl(chosen);
-            toast('已调起浏览器下载新版本，下载完成后点开安装');
-          } else {
-            toast('下载链接暂时不可用，请稍后重试，或复制链接到浏览器打开');
-          }
-        })();
+        startUpdate();
       } else if (act === 'updCopy') {
         var copyList = updApkCandidates();
         if (copyList.length) copyText(copyList[0]);
@@ -2286,6 +2494,7 @@ function drawExamCard(ex, rep) {
       else if (act === 'qfilter') { S.examQFilter = el.getAttribute('data-f'); render(); }
       else if (act === 'hwqfilter') { S.hwQFilter = el.getAttribute('data-f'); render(); }
       else if (act === 'hwfilter') { S.filterCourse = el.getAttribute('data-c'); S.hwLimit = 20; render(); }
+      else if (act === 'hwrange') { S.hwRange = el.getAttribute('data-r') || 'all'; S.hwLimit = 20; render(); }
       else if (act === 'hwMore') { moreHw(); }
       else if (act === 'openHw') { openHw(el.getAttribute('data-id')); }
       else if (act === 'refreshExam' || act === 'retryExam') {
@@ -2332,14 +2541,22 @@ function drawExamCard(ex, rep) {
   function applyExamFilter() {
     var cont = document.getElementById('examList'); if (!cont) return;
     app.classList.remove('mv-in'); app.removeAttribute('data-mv'); // 搜索时直接换列表，不播放入场动画
+    lastFullHtml = ''; // 列表被直接改过，下一次 render 必须重建
     var list = examListSorted();
     cont.innerHTML = list.length ? list.map(examRow).join('') : '<div class="card empty"><b>没有匹配的考试</b>换个关键词试试</div>';
+  }
+  function applyHwFilter() {
+    var cont = document.getElementById('hwList'); if (!cont) return;
+    app.classList.remove('mv-in'); app.removeAttribute('data-mv'); // 搜索时直接换列表，不播放入场动画
+    lastFullHtml = '';
+    cont.innerHTML = hwListHtml();
   }
   document.addEventListener('input', function (e) {
     if (!e.target) return;
     if (e.target.id === 'loginUser') S.loginU = e.target.value;
     else if (e.target.id === 'loginPwd') S.loginP = e.target.value;
     else if (e.target.id === 'examSearch') { S.examQuery = e.target.value; applyExamFilter(); }
+    else if (e.target.id === 'hwSearch') { S.hwQuery = e.target.value; applyHwFilter(); }
     else if (e.target.id === 'goalScore' && S.analysis) S.analysis.goalScore = e.target.value;
     else if (e.target.id === 'goalRank' && S.analysis) S.analysis.goalRank = e.target.value;
   });
@@ -2352,11 +2569,86 @@ function drawExamCard(ex, rep) {
     if (e.key === 'Enter' && e.target && (e.target.id === 'loginPwd' || e.target.id === 'loginUser')) { doLogin(); }
   });
 
+  /* ---------------- 下拉刷新 ---------------- */
+  var ptr = { on: false, active: false, startY: 0, dy: 0 };
+  function ptrEl() { return document.getElementById('ptr'); }
+  function ptrSet(dy, busy, dragging) {
+    var el = ptrEl(); if (!el) return;
+    var d = Math.max(0, Math.min(110, dy));
+    el.classList.toggle('drag', !!dragging);          // 手指拖着走时不加过渡，跟手
+    el.style.transform = 'translate3d(0,' + (d - 56) + 'px,0)';
+    el.classList.toggle('show', d > 4 || !!busy);
+    el.classList.toggle('ready', d > 64);
+    el.classList.toggle('busy', !!busy);
+    var lab = el.querySelector('span');
+    if (lab) lab.textContent = busy ? '正在刷新…' : (d > 64 ? '松手即可刷新' : '下拉刷新');
+  }
+  function ptrAllowed() {
+    return !!(S.profile && !S.viewer && !S.updShow && !S.loading && !S.logging);
+  }
+  function ptrTrigger() {
+    if (S.detail && S.detail.type === 'exam') { loadExamReport(S.detail.exam); toast('已刷新'); }
+    else if (S.hwDetail) { loadHwDetail(true); if (S.hwDetail) loadHwCmp(S.hwDetail.hw, true); toast('已刷新'); }
+    else if (S.analysis) { S.analysis.ready = false; S.analysis.goalRes = null; ensureAnalysisData(); toast('已刷新'); }
+    else { refreshAll(); toast('已刷新'); }
+  }
+  document.addEventListener('touchstart', function (e) {
+    ptr.on = false; ptr.active = false;
+    if (!ptrAllowed() || !e.touches || e.touches.length !== 1) return;
+    if (window.scrollY > 0) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('#tabbar, .upd-dlg, #viewer')) return;   // 底栏拖动、弹窗里不触发
+    ptr.on = true; ptr.startY = e.touches[0].clientY; ptr.dy = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (!ptr.on) return;
+    var dy = e.touches[0].clientY - ptr.startY;
+    if (dy <= 0 || window.scrollY > 0) {
+      if (ptr.active) { ptr.active = false; ptrSet(0, false); }
+      return;
+    }
+    ptr.active = true;
+    ptr.dy = dy * 0.55;              // 阻尼：拉起来不费劲
+    ptrSet(ptr.dy, false, true);
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  function ptrEnd() {
+    if (!ptr.on) return;
+    ptr.on = false;
+    if (ptr.active && ptr.dy > 64 && ptrAllowed()) {
+      ptrSet(64, true);
+      ptrTrigger();
+      setTimeout(function () { ptrSet(0, false); }, 900);
+    } else { ptr.active = false; ptrSet(0, false); }
+  }
+  document.addEventListener('touchend', ptrEnd, { passive: true });
+  document.addEventListener('touchcancel', ptrEnd, { passive: true });
+
+  /* 页面脚本出错导致白屏时自动重载一次（只重载一次，避免死循环） */
+  function autoRecover() {
+    try {
+      var a = document.getElementById('app');
+      if (!a || a.children.length > 0) return;      // 有内容就不动，只在真的白屏时救一次
+      var n = parseInt(sessionStorage.getItem('xjy:recover') || '0', 10);
+      if (n >= 1) return;
+      sessionStorage.setItem('xjy:recover', String(n + 1));
+      setTimeout(function () { location.reload(); }, 500);
+    } catch (e) { }
+  }
+  window.addEventListener('error', function () { autoRecover(); });
+  window.addEventListener('unhandledrejection', function () { autoRecover(); });
+
   /* ---------------- 启动 ---------------- */
   function boot() {
     S.loginU = K.get('lastUser') || '';
     S.dark = !!K.get('dark');
+    var rm = K.get('reduceMotion');
+    S.reduceMotion = (rm === null || rm === undefined) ? sysReduceMotion() : !!rm;
+    var fs = K.get('fontScale');
+    S.fontScale = (typeof fs === 'number' && fs > 0.8 && fs < 1.6) ? fs : 1;
     applyTheme();
+    applyMotion();
+    applyFont();
     syncNotifyState();
     buildTabbar();
     setTimeout(function () { checkUpdate(false); }, 1500);

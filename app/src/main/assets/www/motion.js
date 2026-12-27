@@ -1,18 +1,46 @@
 /* ============ 新教育++ · 动效层 ============
    只负责“观感”，不改动任何数据逻辑：
    页面转场 / 列表错峰入场 / 数字滚动 / 进度条与圆环生长 / 图表描线 / 底栏玻璃滑块。
-   app.js 每次 render() 之后调用 Motion.onRender()；底栏在 boot 时调用 Motion.bindTabbar()。 */
+   app.js 每次 render() 之后调用 Motion.onRender()；底栏在 boot 时调用 Motion.bindTabbar()。
+   整页入场只在“切换页面”时播放；页内重绘只给新出现的块做一次轻微淡入，避免加载期间反复闪烁。 */
 (function () {
   'use strict';
 
   var reduce = false;
   try { reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { }
+  function setReduce(v) { reduce = !!v; }
 
   var NUM_SEL = ['.hero-score b', '.rh-score b', '.st b', '.sg b', '.ex-score b', '.hwc-right b',
     '.sh-score b', '.hw-big b', '.r-right b', '.gr-big b', '.rh-side b', '.pt-main b'].join(',');
   var STAGGER_SEL = ['.hd', '.sec-h', '.card', '.row', '.hero', '.rpt-hero', '.st', '.sg', '.sub-row',
     '.qc', '.hwc', '.mini-trend', '.diag-entry', '.tool-row', '.empty', '.more'].join(',');
   var TAB_ORDER = ['home', 'exams', 'hw', 'me'];
+
+  /* ---------- 元素“形状签名” ----------
+     用来判断同一次页面内重绘时，哪些块是新出现的（骨架屏→真实数据、加载更多、筛选切换）。
+     只看结构（标签 + class + 前几个子元素 + data-act/data-id），不看文字，
+     这样“进度 3/12 → 4/12”这种内容变化不会被当成新块、也就不会反复淡入。 */
+  var viewKey = '', prevSigs = {};
+  function shapeOf(el) {
+    var s = el.tagName + '.' + (el.className || '');
+    var kids = el.children, n = Math.min(kids.length, 5);
+    for (var i = 0; i < n; i++) s += '>' + kids[i].tagName + '.' + (kids[i].className || '');
+    var a = el.getAttribute('data-act'), id = el.getAttribute('data-id');
+    if (a) s += '|a:' + a;
+    if (id) s += '|i:' + id;
+    return s;
+  }
+  function collect(root) {
+    var els = root.querySelectorAll(STAGGER_SEL), out = [], cnt = {};
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.closest && el.closest('.viewer')) continue;
+      var sig = shapeOf(el);
+      cnt[sig] = (cnt[sig] || 0) + 1;
+      out.push({ el: el, sig: sig, n: cnt[sig] });
+    }
+    return out;
+  }
 
   /* ---------- 转场方向 ---------- */
   function depthOf(k) {
@@ -78,19 +106,20 @@
   }
 
   /* ---------- 图表描线 ---------- */
+  function prepSvg(s) {
+    var j;
+    var lines = s.querySelectorAll('path[fill="none"]');
+    for (j = 0; j < lines.length; j++) { lines[j].setAttribute('pathLength', '1'); lines[j].classList.add('mv-draw'); }
+    var areas = s.querySelectorAll('path[fill^="url"]');
+    for (j = 0; j < areas.length; j++) areas[j].classList.add('mv-area');
+    var dots = s.querySelectorAll('circle');
+    for (j = 0; j < dots.length; j++) { dots[j].classList.add('mv-dot'); dots[j].style.setProperty('--i', j); }
+    s.classList.add('mv-svg');
+  }
   function prepCharts(root, animate) {
     if (!animate) return;
     var svgs = root.querySelectorAll('.trend-card svg, .mini-trend svg');
-    for (var i = 0; i < svgs.length; i++) {
-      var s = svgs[i], j;
-      var lines = s.querySelectorAll('path[fill="none"]');
-      for (j = 0; j < lines.length; j++) { lines[j].setAttribute('pathLength', '1'); lines[j].classList.add('mv-draw'); }
-      var areas = s.querySelectorAll('path[fill^="url"]');
-      for (j = 0; j < areas.length; j++) areas[j].classList.add('mv-area');
-      var dots = s.querySelectorAll('circle');
-      for (j = 0; j < dots.length; j++) { dots[j].classList.add('mv-dot'); dots[j].style.setProperty('--i', j); }
-      s.classList.add('mv-svg');
-    }
+    for (var i = 0; i < svgs.length; i++) prepSvg(svgs[i]);
   }
 
   /* ---------- 顶部返回栏：滚动后出现分隔线 ---------- */
@@ -193,19 +222,35 @@
     }, true);
   }
 
-  /* ---------- 对外接口 ---------- */
+  /* ---------- 对外接口 ----------
+     只有“切换页面”时才播放整页入场（转场 + 错峰 + 数字滚动 + 图表描线）。
+     同一页面内的重绘（加载期间多次 render、骨架屏出数据、筛选/科目切换）只给“新出现”的块做一次轻微淡入，
+     已经在屏上的内容完全不动 —— 加载过程中就不会反复重播动画、一直闪到加载完成。 */
   function onRender(app, o) {
-    var dir = '';
-    if (o.viewer) dir = '';
-    else if (!o.same) dir = dirOf(o.key, o.prevKey);
-    else if (o.sub !== o.prevSub) dir = 'soft';
-    else if (o.fromSkel) dir = 'data';
+    var key = o.key || '';
+    var list = collect(app);
+    var changed = !o.viewer && key !== viewKey;
+    var dir = changed ? dirOf(key, o.prevKey) : '';
     var anim = !!dir && !reduce;
     if (anim) { app.setAttribute('data-mv', dir); app.classList.add('mv-in'); }
     else { app.removeAttribute('data-mv'); app.classList.remove('mv-in'); }
-    if (dir && dir !== 'soft') stagger(app); // 页内切换只做淡入，不重播整页错峰
-    prepCharts(app, anim);
-    if (anim) countUp(app);
+
+    if (changed) {
+      if (dir && dir !== 'soft') stagger(app);
+      prepCharts(app, anim);
+      if (anim) countUp(app);
+    } else if (!reduce && !o.viewer) {
+      var n = 0;
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (prevSigs[it.sig + '#' + it.n]) continue;   // 上一次就在屏上，不动
+        it.el.classList.add('mv-new');
+        it.el.style.setProperty('--i', Math.min(n++, 8));
+      }
+    }
+    prevSigs = {};
+    for (var k = 0; k < list.length; k++) prevSigs[list[k].sig + '#' + list[k].n] = 1;
+    if (!o.viewer) viewKey = key;
     topbar(app);
   }
   function init() {
@@ -218,6 +263,6 @@
       if (el && el.classList.contains('show')) placeIndicator(el, currentTab(el), false);
     });
   }
-  window.Motion = { init: init, onRender: onRender, bindTabbar: bindTabbar, placeIndicator: placeIndicator, reduce: reduce };
+  window.Motion = { init: init, onRender: onRender, bindTabbar: bindTabbar, placeIndicator: placeIndicator, reduce: reduce, setReduce: setReduce };
   init();
 })();

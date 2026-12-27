@@ -31,6 +31,10 @@
     logout: function () { post({ m: 'logout' }); },
     session: function () { return syncCall({ m: 'session' }, '{"loggedIn":false}'); },
     getImage: function (id, url) { post({ m: 'getImage', url: url }, id); },
+    getImageData: function (id, url) { post({ m: 'getImageData', url: url }, id); },
+    /* 应用内下载更新（调试：模拟下载进度后直接返回成功） */
+    installApk: function (id, urlsJson, name) { post({ m: 'installApk', urls: urlsJson, name: name || '' }, id); },
+    /* 注意：这里故意不实现 setFontScale，让浏览器走 CSS 兜底，方便肉眼验证字号缩放 */
     openExternal: function (url) { window.open(url, '_blank'); },
     httpGet: function (id, url) { post({ m: 'httpGet', url: url }, id); },
     toast: function (m) { /* 调试模式下用页面上的 toast 即可 */ },

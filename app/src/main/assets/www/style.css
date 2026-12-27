@@ -740,3 +740,50 @@ html.dark .upd-badge{background:rgba(91,108,255,.2)}
   *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
   .orb,.logo,.btn-grad::after,.hero::before,.hero::after{animation:none!important}
 }
+
+/* ============ v1.7.1 修复加载闪烁 + 减少动态效果开关 ============ */
+/* 页内重绘：只有这次新出现的块轻微淡入，已经在屏上的内容不动（motion.js 负责打标记） */
+.mv-new{animation:mvInSoft .3s var(--ease-out) backwards;animation-delay:calc(var(--i,0) * 24ms)}
+
+/* 应用内「减少动态效果」开关：关掉所有动画与过渡，界面切换直接到位 */
+html.reduce-motion *,html.reduce-motion *::before,html.reduce-motion *::after{
+  animation:none!important;transition:none!important;scroll-behavior:auto!important}
+html.reduce-motion .skel{background-image:none;background-color:var(--track,#ECEEF6)}
+html.dark.reduce-motion .skel{background-color:#1E2338}
+
+/* ============ v1.7.1：应用内更新 / 成绩变化 / 作业筛选 / 字号 / 下拉刷新 ============ */
+
+/* 成绩变化标记 */
+.dl{display:inline-flex;align-items:center;font-size:11.5px;font-weight:800;padding:1px 7px;border-radius:9px;line-height:1.6}
+.dl.up{background:rgba(18,183,106,.12)}
+.dl.down{background:rgba(240,68,56,.1)}
+.rh-delta{margin-top:6px;font-size:12px;font-weight:600;color:rgba(255,255,255,.9);background:rgba(255,255,255,.16);padding:4px 10px;border-radius:10px;display:inline-block}
+
+/* 错误卡片与重试按钮 */
+.card.empty.err{padding:34px 20px}
+.err-btn{display:block;margin:14px auto 0;min-width:120px;height:40px;padding:0 20px;border-radius:13px;background:var(--grad);color:#fff;font-size:14px;font-weight:800;box-shadow:0 8px 18px rgba(91,108,255,.28)}
+.err-btn:active{transform:scale(.97)}
+
+/* 作业时间筛选 */
+.chips.range{margin-top:-4px}
+.chips.range .chip{height:32px;padding:0 13px;font-size:12.5px;border-radius:16px}
+
+/* 更新弹窗：进度条与错误提示 */
+.upd-prog{margin-top:14px;display:flex;align-items:center;gap:10px;font-size:12px;font-weight:700;color:var(--text2)}
+.upd-bar{flex:1;height:8px;border-radius:6px;background:var(--track);overflow:hidden}
+.upd-bar i{display:block;height:100%;border-radius:6px;background:var(--grad);transition:width .25s ease}
+.upd-err{margin-top:12px;font-size:12.5px;line-height:1.6;color:var(--red);background:rgba(240,68,56,.08);border-radius:12px;padding:8px 12px}
+.upd-btns button[disabled]{opacity:.55;pointer-events:none}
+
+/* 下拉刷新 */
+#ptr{position:fixed;left:0;right:0;top:0;height:56px;z-index:40;display:flex;align-items:center;justify-content:center;gap:8px;
+  transform:translate3d(0,-56px,0);opacity:0;pointer-events:none;font-size:12px;font-weight:600;color:var(--text3);
+  transition:transform .28s var(--ease-out),opacity .2s ease}
+#ptr.show{opacity:1}
+#ptr.drag{transition:opacity .2s ease}
+#ptr .ptr-spin{width:16px;height:16px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--primary);flex:none}
+#ptr.ready{color:var(--primary)}
+#ptr.ready .ptr-spin{border-color:rgba(91,108,255,.25);border-top-color:var(--primary)}
+#ptr.busy .ptr-spin{animation:spin .8s linear infinite}
+html.reduce-motion #ptr{transition:none}
+html.reduce-motion #ptr.busy .ptr-spin{animation:none}
