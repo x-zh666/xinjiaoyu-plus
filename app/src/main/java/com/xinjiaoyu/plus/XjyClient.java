@@ -9,6 +9,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -17,8 +19,12 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -43,10 +49,17 @@ public class XjyClient {
 
     private String clientSession;
     private String safeCode;
+    private long safeCodeAt;
     private String token;
     private String accessToken;
     private long expireAt;
+    private long reloginFailAt;
     private JSONObject info;
+
+    /** 安全码按 20 分钟刷新一次：App 长时间挂在后台后，内存里那一份可能已经失效 */
+    private static final long SAFE_CODE_TTL = 20 * 60 * 1000L;
+    /** 令牌提前 5 分钟续期，避免第一枪请求就因为过期而失败 */
+    private static final long REFRESH_AHEAD = 5 * 60 * 1000L;
 
     public static class Resp {
         public int status;
@@ -219,17 +232,35 @@ public class XjyClient {
         return h;
     }
 
+    /** 丢掉旧的安全码和会话标识，下一次请求重新握手（长时间后台、旧会话失效时用） */
+    private synchronized void resetSession() {
+        safeCode = null;
+        safeCodeAt = 0;
+        clientSession = newSessionId();
+    }
+
     private synchronized void ensureSafeCode() throws Exception {
-        if (safeCode != null) return;
+        if (safeCode != null && System.currentTimeMillis() - safeCodeAt < SAFE_CODE_TTL) return;
+        Resp r = fetchSafeCode();
+        JSONObject o = new JSONObject(r.text);
+        if (o.optInt("code") != 200) {
+            // 旧会话可能已经失效：换一套 clientSession 再握手一次
+            resetSession();
+            r = fetchSafeCode();
+            o = new JSONObject(r.text);
+            if (o.optInt("code") != 200) throw new IOException("获取安全码失败：" + o.optString("msg"));
+        }
+        safeCode = aesDecrypt(o.getString("data"));
+        safeCodeAt = System.currentTimeMillis();
+    }
+
+    private Resp fetchSafeCode() throws IOException {
         String t = String.valueOf(System.currentTimeMillis());
         Map<String, String> h = baseHeaders();
         h.put("clientSession", clientSession);
         h.put("t", t);
         h.put("encrypt", md5("front" + clientSession + t));
-        Resp r = http("GET", "/api/v3/server_system/system/code", null, h, null);
-        JSONObject o = new JSONObject(r.text);
-        if (o.optInt("code") != 200) throw new IOException("获取安全码失败：" + o.optString("msg"));
-        safeCode = aesDecrypt(o.getString("data"));
+        return http("GET", "/api/v3/server_system/system/code", null, h, null);
     }
 
     private Map<String, String> signedHeaders(long t) {
@@ -269,6 +300,7 @@ public class XjyClient {
                 if (dur > 0 && dur < 100000000L) dur *= 1000L; // 秒 → 毫秒 兜底
                 expireAt = System.currentTimeMillis() + (dur > 0 ? dur : 86400000L);
                 info = data.optJSONObject("info");
+                reloginFailAt = 0;
                 SharedPreferences.Editor ed = sp.edit();
                 ed.putString("username", username);
                 ed.putString("pwd", localEncrypt(password));
@@ -305,23 +337,48 @@ public class XjyClient {
 
     public synchronized boolean relogin() {
         if (!hasCreds()) return false;
+        // 刚刚才失败过就别连环重试（免得每个请求都去打两次登录接口）
+        if (reloginFailAt > 0 && System.currentTimeMillis() - reloginFailAt < 30_000L) return false;
         String u = sp.getString("username", null);
         String p = localDecrypt(sp.getString("pwd", ""));
         if (p == null) return false;
-        try {
-            JSONObject o = new JSONObject(login(u, p));
-            return o.optInt("code") == 200;
-        } catch (Exception e) {
-            return false;
+        // 旧的安全码 / 会话标识可能已经失效，每次续期都换一套新的再登录；失败再试一次
+        for (int attempt = 0; attempt < 2; attempt++) {
+            resetSession();
+            try {
+                JSONObject o = new JSONObject(login(u, p));
+                if (o.optInt("code") == 200) {
+                    reloginFailAt = 0;
+                    return true;
+                }
+            } catch (Exception e) {
+            }
         }
+        reloginFailAt = System.currentTimeMillis();
+        return false;
+    }
+
+    /** 判断响应是不是“登录/鉴权出了问题”。strict=true 时只认明确的登录失效，用来决定是否放弃并让用户重新登录 */
+    private static boolean authLike(String msg, boolean strict) {
+        if (msg == null) return false;
+        String m = msg.toLowerCase(Locale.US);
+        if (m.contains("token") || m.contains("登录") || m.contains("未登录") || m.contains("失效") || m.contains("过期")
+                || m.contains("签名") || m.contains("安全码")) return true;
+        return !strict && (m.contains("鉴权") || m.contains("授权"));
     }
 
     private boolean maybeExpired(JSONObject o) {
         if (o == null) return false;
         int code = o.optInt("code", 0);
         int st = o.optInt("status", 0);
-        String msg = o.optString("msg", "");
-        return code == 401 || code == 403 || st == 401 || st == 403 || (code == 500 && msg.contains("token"));
+        return code == 401 || code == 403 || st == 401 || st == 403 || authLike(o.optString("msg", ""), false);
+    }
+
+    private boolean hardExpired(JSONObject o) {
+        if (o == null) return false;
+        int code = o.optInt("code", 0);
+        int st = o.optInt("status", 0);
+        return code == 401 || code == 403 || st == 401 || st == 403 || authLike(o.optString("msg", ""), true);
     }
 
     public synchronized String call(String method, String path, String queryJson, String bodyJson) {
@@ -332,13 +389,25 @@ public class XjyClient {
                 o.put("msg", "未登录");
                 return o.toString();
             }
-            ensureSafeCode();
             JSONObject query = queryJson == null || queryJson.isEmpty() ? null : new JSONObject(queryJson);
             String body = bodyJson == null || bodyJson.isEmpty() ? null : bodyJson;
+            // 令牌快过期就提前续期，别等第一枪请求失败
+            if (expireAt > 0 && System.currentTimeMillis() > expireAt - REFRESH_AHEAD && hasCreds()) {
+                relogin();
+            }
+            ensureSafeCode();
             String res = doCall(method, path, query, body);
             JSONObject o = parse(res);
-            if (maybeExpired(o) && hasCreds() && relogin()) {
-                res = doCall(method, path, query, body);
+            if (maybeExpired(o)) {
+                // 令牌过期 / 签名失效：换一套会话重新登录再试一次
+                if (hasCreds() && relogin()) {
+                    res = doCall(method, path, query, body);
+                    o = parse(res);
+                }
+                if (hardExpired(o)) {
+                    // 续期后仍然被拒：明确告诉前端是登录问题，让它回登录页，而不是卡在“加载失败”
+                    return "{\"code\":401,\"msg\":\"登录已过期，请重新登录\"}";
+                }
             }
             return res;
         } catch (Exception e) {
@@ -370,6 +439,9 @@ public class XjyClient {
         }
         long t = System.currentTimeMillis();
         Resp r = http(method, path, q, signedHeaders(t), body);
+        if (r.status == 401 || r.status == 403) {
+            return "{\"code\":" + r.status + ",\"msg\":\"登录已过期，请重新登录\"}";
+        }
         if (r.text == null || r.text.trim().isEmpty()) {
             return "{\"code\":-1,\"msg\":\"空响应（HTTP " + r.status + "）\"}";
         }
@@ -417,6 +489,8 @@ public class XjyClient {
         accessToken = null;
         info = null;
         expireAt = 0;
+        reloginFailAt = 0;
+        resetSession();
         SharedPreferences.Editor ed = sp.edit();
         ed.remove("token");
         ed.remove("accessToken");
@@ -470,6 +544,117 @@ public class XjyClient {
             } catch (JSONException ignored) {
                 return "{\"code\":-1,\"msg\":\"图片加载失败\"}";
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ image cache
+
+    private File imgDir() {
+        File d = new File(appCtx.getCacheDir(), "xjy-img");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    /** 图片缓存：下载到本地缓存目录，返回 content:// 地址；命中缓存时直接返回，不再走网络。 */
+    public synchronized String fetchImageCached(String url) {
+        try {
+            if (url == null || !(url.startsWith("https://exam.xinjiaoyu.com/") || url.startsWith("https://homework.xinjiaoyu.com/") || url.startsWith("https://file.xinjiaoyu.com/"))) {
+                return "{\"code\":-1,\"msg\":\"图片域名不受信任\"}";
+            }
+            File dir = imgDir();
+            String ext = ".jpg";
+            int q = url.indexOf('?');
+            String path = q > 0 ? url.substring(0, q) : url;
+            int dot = path.lastIndexOf('.');
+            if (dot > 0 && dot > path.lastIndexOf('/')) {
+                String e = path.substring(dot).toLowerCase(Locale.US);
+                if (e.equals(".jpg") || e.equals(".jpeg") || e.equals(".png") || e.equals(".webp")) ext = e;
+            }
+            File f = new File(dir, md5(url) + ext);
+            if (!f.exists() || f.length() < 512) {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("Referer", "https://www.xinjiaoyu.com/");
+                int st = c.getResponseCode();
+                if (st != 200) {
+                    c.disconnect();
+                    return "{\"code\":" + st + ",\"msg\":\"图片加载失败\"}";
+                }
+                InputStream is = c.getInputStream();
+                File tmp = new File(dir, f.getName() + ".part");
+                OutputStream os = new FileOutputStream(tmp);
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                os.close();
+                is.close();
+                c.disconnect();
+                if (tmp.length() < 512) {
+                    tmp.delete();
+                    return "{\"code\":-1,\"msg\":\"图片加载失败\"}";
+                }
+                if (f.exists() && !f.delete()) {
+                    tmp.delete();
+                    return "{\"code\":-1,\"msg\":\"图片写入失败\"}";
+                }
+                if (!tmp.renameTo(f)) {
+                    tmp.delete();
+                    return "{\"code\":-1,\"msg\":\"图片写入失败\"}";
+                }
+                f.setLastModified(System.currentTimeMillis());
+            }
+            JSONObject o = new JSONObject();
+            o.put("code", 200);
+            o.put("data", XjyFileProvider.uriFor(appCtx, f).toString());
+            return o.toString();
+        } catch (Exception e) {
+            try {
+                JSONObject err = new JSONObject();
+                err.put("code", -1);
+                err.put("msg", "图片加载失败：" + e.getMessage());
+                return err.toString();
+            } catch (JSONException ignored) {
+                return "{\"code\":-1,\"msg\":\"图片加载失败\"}";
+            }
+        }
+    }
+
+    /** 清理图片缓存：超过 14 天的直接删；总量超过 120MB 时从最旧的开始删到 80MB 以内。 */
+    public void trimImageCache() {
+        try {
+            File dir = imgDir();
+            File[] fs = dir.listFiles();
+            if (fs == null || fs.length == 0) return;
+            long now = System.currentTimeMillis();
+            long total = 0;
+            List<File> keep = new ArrayList<>();
+            for (File f : fs) {
+                if (f.getName().endsWith(".part")) {
+                    f.delete();
+                    continue;
+                }
+                if (now - f.lastModified() > 14L * 24 * 3600 * 1000) {
+                    f.delete();
+                    continue;
+                }
+                total += f.length();
+                keep.add(f);
+            }
+            if (total > 120L * 1024 * 1024) {
+                Collections.sort(keep, new Comparator<File>() {
+                    @Override
+                    public int compare(File a, File b) {
+                        return Long.compare(a.lastModified(), b.lastModified());
+                    }
+                });
+                for (File f : keep) {
+                    if (total <= 80L * 1024 * 1024) break;
+                    long len = f.length();
+                    if (f.delete()) total -= len;
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 }
