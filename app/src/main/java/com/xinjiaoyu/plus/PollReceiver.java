@@ -66,7 +66,7 @@ public class PollReceiver extends BroadcastReceiver {
         }
         if (studentId.isEmpty()) return;
 
-        XjyClient client = new XjyClient(ctx);
+        XjyClient client = XjyClient.get(ctx);
 
         // 1) 考试列表（最近 10 条）
         JSONArray records = null;

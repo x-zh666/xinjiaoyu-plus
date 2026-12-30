@@ -54,12 +54,24 @@ public class XjyClient {
     private String accessToken;
     private long expireAt;
     private long reloginFailAt;
+    /** 上次续期失败是不是因为网络（断网/超时），而不是账号密码被拒 */
+    private boolean lastReloginWasNetwork;
+    /** 上次尝试续期的时间，避免每个请求都去撞续期接口 */
+    private long lastRenewTryAt;
     private JSONObject info;
 
     /** 安全码按 20 分钟刷新一次：App 长时间挂在后台后，内存里那一份可能已经失效 */
     private static final long SAFE_CODE_TTL = 20 * 60 * 1000L;
-    /** 令牌提前 5 分钟续期，避免第一枪请求就因为过期而失败 */
-    private static final long REFRESH_AHEAD = 5 * 60 * 1000L;
+    /** 令牌提前 12 小时续期（走官方续期接口，不需要密码） */
+    private static final long REFRESH_AHEAD = 12 * 3600 * 1000L;
+    /** 两次续期尝试的最小间隔 */
+    private static final long RENEW_INTERVAL = 10 * 60 * 1000L;
+    /** 重新登录失败后的冷却时间 */
+    private static final long RELOGIN_COOLDOWN = 30 * 1000L;
+    /** 令牌默认有效期 30 天（服务端没给 tokenEffectDuration 时的兜底） */
+    private static final long DEFAULT_TTL = 30L * 24 * 3600 * 1000L;
+    /** 进程内共享一个客户端：后台轮询和前台页面用同一份会话，避免各自为政 */
+    private static volatile XjyClient shared;
 
     public static class Resp {
         public int status;
@@ -75,7 +87,13 @@ public class XjyClient {
         } catch (Throwable ignored) {
         }
         deviceKeySeed = "xjyplus::" + (aid == null ? "device" : aid);
-        clientSession = newSessionId();
+        // 会话标识必须跟 token 一起持久化：服务端把 token 绑死在 clientSession 上，
+        // 重启后换了新的 clientSession，请求会被直接判 416「请重新登录」
+        clientSession = sp.getString("clientSession", null);
+        if (clientSession == null || clientSession.isEmpty()) {
+            clientSession = newSessionId();
+            sp.edit().putString("clientSession", clientSession).apply();
+        }
         token = sp.getString("token", null);
         accessToken = sp.getString("accessToken", null);
         expireAt = sp.getLong("expireAt", 0);
@@ -86,6 +104,22 @@ public class XjyClient {
             } catch (JSONException ignored) {
             }
         }
+    }
+
+    /** 进程内唯一实例：MainActivity 与 PollReceiver 共用同一个会话，避免后台轮询自己换会话 */
+    public static XjyClient get(Context ctx) {
+        XjyClient c = shared;
+        if (c == null) {
+            synchronized (XjyClient.class) {
+                c = shared;
+                if (c == null) {
+                    Context app = ctx.getApplicationContext();
+                    c = new XjyClient(app == null ? ctx : app);
+                    shared = c;
+                }
+            }
+        }
+        return c;
     }
 
     // ------------------------------------------------------------------ crypto
@@ -232,23 +266,28 @@ public class XjyClient {
         return h;
     }
 
-    /** 丢掉旧的安全码和会话标识，下一次请求重新握手（长时间后台、旧会话失效时用） */
-    private synchronized void resetSession() {
+    /** 换一套新的会话标识并落盘（只在真正重新登录 / 登出时调用：服务端把 token 绑死在 clientSession 上） */
+    private synchronized void rotateSession() {
         safeCode = null;
         safeCodeAt = 0;
         clientSession = newSessionId();
+        sp.edit().putString("clientSession", clientSession).apply();
     }
 
     private synchronized void ensureSafeCode() throws Exception {
         if (safeCode != null && System.currentTimeMillis() - safeCodeAt < SAFE_CODE_TTL) return;
         Resp r = fetchSafeCode();
-        JSONObject o = new JSONObject(r.text);
-        if (o.optInt("code") != 200) {
-            // 旧会话可能已经失效：换一套 clientSession 再握手一次
-            resetSession();
-            r = fetchSafeCode();
-            o = new JSONObject(r.text);
-            if (o.optInt("code") != 200) throw new IOException("获取安全码失败：" + o.optString("msg"));
+        JSONObject o = parse(r.text);
+        if (o == null || o.optInt("code") != 200) {
+            // 还没登录时可以换一套会话标识再握手一次；已登录时绝不能换，否则 token 和会话就对不上了
+            if (token == null) {
+                rotateSession();
+                r = fetchSafeCode();
+                o = parse(r.text);
+            }
+            if (o == null || o.optInt("code") != 200) {
+                throw new IOException("获取安全码失败：" + (o == null ? ("HTTP " + r.status) : o.optString("msg")));
+            }
         }
         safeCode = aesDecrypt(o.getString("data"));
         safeCodeAt = System.currentTimeMillis();
@@ -264,11 +303,16 @@ public class XjyClient {
     }
 
     private Map<String, String> signedHeaders(long t) {
+        return signedHeaders(t, true);
+    }
+
+    /** withAuth=false 用于登录请求：绝不能带旧令牌，否则服务端按“令牌与当前会话不匹配”回 416 */
+    private Map<String, String> signedHeaders(long t, boolean withAuth) {
         Map<String, String> h = baseHeaders();
         h.put("clientSession", clientSession);
         h.put("t", String.valueOf(t));
         h.put("encrypt", md5(safeCode + t + clientSession + "front"));
-        if (token != null) {
+        if (withAuth && token != null) {
             h.put("Authorization", "JBY " + token);
             h.put("accessToken", accessToken == null ? "" : accessToken);
         }
@@ -283,7 +327,8 @@ public class XjyClient {
             body.put("username", aesEncrypt(username));
             body.put("password", aesEncrypt(password));
             body.put("t", t);
-            Resp r = http("POST", "/api/v3/server_system/auth/login", null, signedHeaders(t), body.toString());
+            // 登录请求不能带旧的 Authorization / accessToken：带着旧令牌 + 新会话去登录，服务端会回 416
+            Resp r = http("POST", "/api/v3/server_system/auth/login", null, signedHeaders(t, false), body.toString());
             JSONObject o = parse(r.text);
             if (o == null) {
                 JSONObject err = new JSONObject();
@@ -294,21 +339,7 @@ public class XjyClient {
             if (o.optInt("code") == 200) {
                 JSONObject data = o.optJSONObject("data");
                 if (data == null) throw new IOException("登录返回数据为空");
-                token = data.optString("token");
-                accessToken = data.optString("accessToken");
-                long dur = data.optLong("tokenEffectDuration", 0);
-                if (dur > 0 && dur < 100000000L) dur *= 1000L; // 秒 → 毫秒 兜底
-                expireAt = System.currentTimeMillis() + (dur > 0 ? dur : 86400000L);
-                info = data.optJSONObject("info");
-                reloginFailAt = 0;
-                SharedPreferences.Editor ed = sp.edit();
-                ed.putString("username", username);
-                ed.putString("pwd", localEncrypt(password));
-                ed.putString("token", token);
-                ed.putString("accessToken", accessToken);
-                ed.putLong("expireAt", expireAt);
-                if (info != null) ed.putString("info", info.toString());
-                ed.apply();
+                applyLoginData(data, username, password);
                 // 只回传精简后的数据，避免 token 暴露给前端缓存
                 JSONObject slim = new JSONObject();
                 slim.put("code", 200);
@@ -331,31 +362,102 @@ public class XjyClient {
         }
     }
 
+    /** 登录 / 续期成功后统一落库；username、password 传 null 表示保持原值 */
+    private void applyLoginData(JSONObject data, String username, String password) throws Exception {
+        token = data.optString("token");
+        accessToken = data.optString("accessToken");
+        long dur = data.optLong("tokenEffectDuration", 0);
+        if (dur > 0 && dur < 100000000L) dur *= 1000L; // 秒 → 毫秒 兜底
+        expireAt = System.currentTimeMillis() + (dur > 0 ? dur : DEFAULT_TTL);
+        JSONObject inf = data.optJSONObject("info");
+        if (inf != null && inf.length() > 0) info = inf;
+        reloginFailAt = 0;
+        lastReloginWasNetwork = false;
+        SharedPreferences.Editor ed = sp.edit();
+        if (username != null) ed.putString("username", username);
+        if (password != null) ed.putString("pwd", localEncrypt(password));
+        ed.putString("token", token);
+        ed.putString("accessToken", accessToken);
+        ed.putLong("expireAt", expireAt);
+        ed.putString("clientSession", clientSession);
+        if (info != null) ed.putString("info", info.toString());
+        ed.apply();
+    }
+
     private boolean hasCreds() {
         return sp.getString("username", null) != null && sp.getString("pwd", null) != null;
     }
 
+    /**
+     * 官方续期接口：只要当前会话的三件套有效，传加密后的用户名就能换一对新的 token / accessToken，
+     * 不需要密码。会话被服务端清掉（416）时续不了，只能回退到密码重新登录。
+     */
+    public synchronized boolean refresh() {
+        if (token == null || accessToken == null) return false;
+        String u = sp.getString("username", null);
+        if (u == null || u.isEmpty()) return false;
+        try {
+            ensureSafeCode();
+            long t = System.currentTimeMillis();
+            JSONObject body = new JSONObject();
+            body.put("username", aesEncrypt(u));
+            Resp r = http("POST", "/api/v3/server_system/auth/refresh/login", null, signedHeaders(t, true), body.toString());
+            JSONObject o = parse(r.text);
+            if (o == null || o.optInt("code") != 200) return false;
+            JSONObject data = o.optJSONObject("data");
+            if (data == null || data.optString("token", "").isEmpty()) return false;
+            applyLoginData(data, null, null);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 续期优先走 refresh，不行再用保存的账号密码重新登录（会换一套新会话） */
+    private synchronized boolean renew() {
+        if (refresh()) return true;
+        return relogin();
+    }
+
     public synchronized boolean relogin() {
         if (!hasCreds()) return false;
+        long now = System.currentTimeMillis();
         // 刚刚才失败过就别连环重试（免得每个请求都去打两次登录接口）
-        if (reloginFailAt > 0 && System.currentTimeMillis() - reloginFailAt < 30_000L) return false;
+        if (reloginFailAt > 0 && now - reloginFailAt < RELOGIN_COOLDOWN) return false;
         String u = sp.getString("username", null);
         String p = localDecrypt(sp.getString("pwd", ""));
-        if (p == null) return false;
-        // 旧的安全码 / 会话标识可能已经失效，每次续期都换一套新的再登录；失败再试一次
+        if (p == null) {
+            reloginFailAt = now;
+            lastReloginWasNetwork = false;
+            return false;
+        }
+        boolean netErr = false;
+        // 重新登录必须换一套新的会话标识（旧会话可能已被服务端清掉）；网络异常时再试一次
         for (int attempt = 0; attempt < 2; attempt++) {
-            resetSession();
+            rotateSession();
             try {
                 JSONObject o = new JSONObject(login(u, p));
-                if (o.optInt("code") == 200) {
+                int code = o.optInt("code");
+                if (code == 200) {
                     reloginFailAt = 0;
+                    lastReloginWasNetwork = false;
                     return true;
                 }
+                netErr = code == -1;
             } catch (Exception e) {
+                netErr = true;
             }
+            if (!netErr) break; // 服务端明确拒绝（密码错 / 账号异常），重试没意义
         }
         reloginFailAt = System.currentTimeMillis();
+        lastReloginWasNetwork = netErr;
         return false;
+    }
+
+    /** 刚刚重登失败是不是因为网络（是的话给可重试提示，别把用户踢回登录页） */
+    private boolean reloginCoolingDownByNetwork() {
+        return reloginFailAt > 0 && lastReloginWasNetwork
+                && System.currentTimeMillis() - reloginFailAt < RELOGIN_COOLDOWN;
     }
 
     /** 判断响应是不是“登录/鉴权出了问题”。strict=true 时只认明确的登录失效，用来决定是否放弃并让用户重新登录 */
@@ -371,14 +473,19 @@ public class XjyClient {
         if (o == null) return false;
         int code = o.optInt("code", 0);
         int st = o.optInt("status", 0);
-        return code == 401 || code == 403 || st == 401 || st == 403 || authLike(o.optString("msg", ""), false);
+        // 410 请先登录 / 416 请重新登录：实测都是服务端判定会话失效时的返回码
+        if (code == 401 || code == 403 || code == 410 || code == 416) return true;
+        if (st == 401 || st == 403) return true;
+        return authLike(o.optString("msg", ""), false);
     }
 
     private boolean hardExpired(JSONObject o) {
         if (o == null) return false;
         int code = o.optInt("code", 0);
         int st = o.optInt("status", 0);
-        return code == 401 || code == 403 || st == 401 || st == 403 || authLike(o.optString("msg", ""), true);
+        if (code == 401 || code == 403 || code == 410 || code == 416) return true;
+        if (st == 401 || st == 403) return true;
+        return authLike(o.optString("msg", ""), true);
     }
 
     public synchronized String call(String method, String path, String queryJson, String bodyJson) {
@@ -391,20 +498,30 @@ public class XjyClient {
             }
             JSONObject query = queryJson == null || queryJson.isEmpty() ? null : new JSONObject(queryJson);
             String body = bodyJson == null || bodyJson.isEmpty() ? null : bodyJson;
+            long now = System.currentTimeMillis();
             // 令牌快过期就提前续期，别等第一枪请求失败
-            if (expireAt > 0 && System.currentTimeMillis() > expireAt - REFRESH_AHEAD && hasCreds()) {
-                relogin();
+            if (expireAt > 0 && now > expireAt - REFRESH_AHEAD && hasCreds()
+                    && now - lastRenewTryAt > RENEW_INTERVAL) {
+                lastRenewTryAt = now;
+                renew();
             }
             ensureSafeCode();
             String res = doCall(method, path, query, body);
             JSONObject o = parse(res);
             if (maybeExpired(o)) {
-                // 令牌过期 / 签名失效：换一套会话重新登录再试一次
-                if (hasCreds() && relogin()) {
+                // 令牌过期 / 会话失效（410 请先登录、416 请重新登录、空响应体）：
+                // 先走官方续期接口（保留当前会话），不行再用保存的账号密码重新登录，然后重试一次
+                lastRenewTryAt = System.currentTimeMillis();
+                if (renew()) {
                     res = doCall(method, path, query, body);
                     o = parse(res);
                 }
-                if (hardExpired(o)) {
+                if (maybeExpired(o)) {
+                    if (reloginCoolingDownByNetwork()) {
+                        // 刚才重登失败是断网 / 超时，不是账号问题：给可重试提示，别直接踢回登录页。
+                        // 注意提示文案不能出现“登录 / token / 失效”等字眼，否则前端会当成登录失效强制登出。
+                        return "{\"code\":-1,\"msg\":\"会话恢复中，请稍后重试\"}";
+                    }
                     // 续期后仍然被拒：明确告诉前端是登录问题，让它回登录页，而不是卡在“加载失败”
                     return "{\"code\":401,\"msg\":\"登录已过期，请重新登录\"}";
                 }
@@ -443,6 +560,9 @@ public class XjyClient {
             return "{\"code\":" + r.status + ",\"msg\":\"登录已过期，请重新登录\"}";
         }
         if (r.text == null || r.text.trim().isEmpty()) {
+            // 实测：token 与 accessToken 不配对（或会话已被换掉）时，服务端回 200 + 空响应体，
+            // 这里按“会话失效”返回，交给 call() 去续期 / 重新登录，而不是直接报加载失败
+            if (r.status == 200) return "{\"code\":416,\"msg\":\"会话已失效\"}";
             return "{\"code\":-1,\"msg\":\"空响应（HTTP " + r.status + "）\"}";
         }
         char first = r.text.trim().charAt(0);
@@ -468,7 +588,7 @@ public class XjyClient {
             JSONObject o = new JSONObject();
             boolean logged = token != null && accessToken != null && info != null;
             if (logged && expireAt > 0 && System.currentTimeMillis() > expireAt - 60000 && hasCreds()) {
-                logged = relogin();
+                logged = renew();
             }
             o.put("loggedIn", logged && token != null && info != null);
             o.put("info", logged && info != null ? info : JSONObject.NULL);
@@ -490,7 +610,9 @@ public class XjyClient {
         info = null;
         expireAt = 0;
         reloginFailAt = 0;
-        resetSession();
+        lastReloginWasNetwork = false;
+        lastRenewTryAt = 0;
+        rotateSession();
         SharedPreferences.Editor ed = sp.edit();
         ed.remove("token");
         ed.remove("accessToken");

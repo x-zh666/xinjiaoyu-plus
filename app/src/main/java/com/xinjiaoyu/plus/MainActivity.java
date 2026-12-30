@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
         darkBoot = getSharedPreferences(SP, MODE_PRIVATE).getBoolean("dark", false);
         applySystemBars(darkBoot);
 
-        client = new XjyClient(this);
+        client = XjyClient.get(this);
         setupWebView();
 
         // 顺手清理一次图片缓存（删掉过期文件、控制总体积）
@@ -192,8 +192,12 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            webView.evaluateJavascript("(window.__handleBack && window.__handleBack()) ? 'true' : 'false'", value -> {
-                if (!"true".equals(value)) {
+            // 注意：evaluateJavascript 的回调值是 JSON 编码后的结果。这里必须让表达式返回布尔值，
+            // 回调才会是 "true"/"false"；如果返回字符串 'true'，回调会带引号（"\"true\""），
+            // 导致永远判断为“网页没处理”，返回上一页后又被 moveTaskToBack 切到后台。
+            webView.evaluateJavascript("(function(){try{return !!(window.__handleBack && window.__handleBack());}catch(e){return false;}})()", value -> {
+                boolean handled = "true".equals(value) || "\"true\"".equals(value);
+                if (!handled) {
                     moveTaskToBack(true);
                 }
             });
@@ -756,6 +760,35 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    /** 前后台切换通知网页：应用锁据此判断切后台多久后重新上锁 */
+    private void evalJs(final String js) {
+        if (webView == null) return;
+        try {
+            webView.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        webView.evaluateJavascript(js, null);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        evalJs("window.__onAppPause && window.__onAppPause()");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        evalJs("window.__onAppResume && window.__onAppResume()");
     }
 
     @Override
