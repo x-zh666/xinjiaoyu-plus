@@ -787,3 +787,95 @@ html.dark.reduce-motion .skel{background-color:#1E2338}
 #ptr.busy .ptr-spin{animation:spin .8s linear infinite}
 html.reduce-motion #ptr{transition:none}
 html.reduce-motion #ptr.busy .ptr-spin{animation:none}
+
+/* ============ v1.10 单科报告 / 排名段与分数段 / 应用锁 ============ */
+.sub-report-entry{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:14px 16px;color:var(--text)}
+.sre-ico{width:38px;height:38px;border-radius:12px;background:rgba(91,108,255,.1);color:var(--primary);display:flex;align-items:center;justify-content:center;flex:none}
+.sre-ico svg{width:20px;height:20px}
+.sre-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sre-txt b{font-size:15px;font-weight:800}
+.sre-txt i{font-style:normal;font-size:11.5px;color:var(--text3)}
+.sub-report-entry .chev{width:16px;height:16px;color:var(--text3);display:flex;flex:none}
+.sub-report-entry .chev svg{width:100%;height:100%}
+.sub-report-entry:active{transform:scale(.985)}
+
+.rank-card{padding-bottom:14px}
+.rk-hero{display:flex;align-items:baseline;gap:10px;margin:2px 2px 2px;flex-wrap:wrap}
+.rk-hero b{font-size:24px;font-weight:800;letter-spacing:-.3px}
+.rk-hero span{font-size:12.5px;color:var(--text2);font-weight:600}
+.rkbar{width:100%;height:auto;display:block;margin:2px 0 4px}
+.rkl{font-size:9px;fill:var(--text3)}
+.rkm{font-size:10px;font-weight:800;fill:var(--text)}
+.rk-zones{display:flex;gap:6px;margin:4px 0 10px}
+.rkz{flex:1;text-align:center;font-size:10.5px;color:var(--text3);background:var(--track);border-radius:10px;padding:5px 2px 4px;line-height:1.35}
+.rkz b{display:block;font-size:12px;color:var(--text2);font-weight:800}
+.rkz.on{background:rgba(91,108,255,.12);color:var(--primary)}
+.rkz.on b{color:var(--primary)}
+.rk-facts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:2px 0 6px}
+.rkf{background:var(--bg);border-radius:12px;padding:8px 10px;min-width:0}
+.rkf span{display:block;font-size:10.5px;color:var(--text3)}
+.rkf b{display:block;font-size:12.5px;font-weight:700;margin-top:1px;line-height:1.4}
+.seg-bars{display:flex;flex-direction:column;gap:6px;margin:6px 0 2px}
+.seg-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text2)}
+.seg-row .sl{width:52px;flex:none;font-weight:700}
+.seg-row .sb{flex:1;height:9px;border-radius:5px;background:var(--track);overflow:hidden}
+.seg-row .sb i{display:block;height:100%;border-radius:5px;background:#C4CADF;transition:width .4s var(--ease-out)}
+.seg-row .sn{width:40px;text-align:right;flex:none;color:var(--text3)}
+.seg-row.mine .sl,.seg-row.mine .sn{color:var(--text);font-weight:800}
+
+.qtype-card{padding-bottom:12px}
+.qty-row{padding:9px 0 8px;border-top:1px dashed var(--line)}
+.qty-row:first-of-type{border-top:0;padding-top:2px}
+.qty-top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13.5px;font-weight:700}
+.qty-sc{font-size:12px;color:var(--text3);font-weight:600}
+.qty-sc b{font-size:15px;font-weight:800;color:var(--text)}
+.qty-sc em{font-style:normal;font-weight:800;margin-left:6px}
+.qty-sc em.good{color:var(--green)}
+.qty-sc em.mid{color:var(--amber)}
+.qty-sc em.bad{color:var(--red)}
+.qty-bar{height:8px;border-radius:5px;background:var(--track);overflow:hidden;margin-top:6px}
+.qty-bar i{display:block;height:100%;border-radius:5px;background:var(--primary)}
+.qty-bar i.good{background:linear-gradient(90deg,#35C98A,#12B76A)}
+.qty-bar i.mid{background:linear-gradient(90deg,#FFB84D,#F79009)}
+.qty-bar i.bad{background:linear-gradient(90deg,#FF7B72,#F04438)}
+
+.lost-card{padding-bottom:12px}
+.lq-row{padding:10px 0 9px;border-top:1px dashed var(--line)}
+.lq-row:first-of-type{border-top:0}
+.lq-head{display:flex;align-items:center;gap:8px}
+.lq-ans{display:flex;align-items:flex-start;gap:8px;margin-top:6px;font-size:12.5px;line-height:1.55}
+.lq-ans em{font-style:normal;color:var(--text2);word-break:break-word;-webkit-user-select:text;user-select:text}
+.la{flex:none;font-size:10.5px;font-weight:800;padding:1px 7px;border-radius:7px;margin-top:1px}
+.la.me{background:rgba(240,68,56,.1);color:var(--red)}
+.la.right{background:rgba(18,183,106,.12);color:var(--green)}
+.la.subj{background:var(--track);color:var(--text3)}
+
+.lock-page{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 28px calc(30px + env(safe-area-inset-bottom));max-width:420px;margin:0 auto}
+.lock-page.inline{min-height:0;padding:18px 4px 30px;justify-content:flex-start}
+.lock-top{text-align:center;margin-bottom:22px}
+.lock-logo{width:74px;height:74px;margin:0 auto 14px;border-radius:22px;overflow:hidden;box-shadow:0 14px 30px -10px rgba(91,108,255,.45)}
+.lock-logo svg{width:100%;height:100%;display:block}
+.lock-logo.sm{width:56px;height:56px;border-radius:17px;margin-bottom:12px}
+.lock-top h2{margin:0;font-size:20px;font-weight:800}
+.lock-top p{margin:6px 0 0;font-size:12.5px;color:var(--text3);line-height:1.6}
+.pin-dots{display:flex;gap:18px;margin:6px 0 4px}
+.pin-dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--text3);opacity:.55;transition:all .18s var(--ease-spring)}
+.pin-dots i.on{background:var(--primary);border-color:var(--primary);opacity:1;transform:scale(1.12)}
+.pin-msg{height:22px;font-size:12.5px;font-weight:700;color:var(--red);opacity:0;margin:4px 0}
+.pin-msg.show{opacity:1}
+.pin-pad{display:grid;grid-template-columns:repeat(3,72px);gap:14px 22px;margin-top:6px}
+.pkey{width:72px;height:72px;border-radius:50%;background:var(--card);box-shadow:var(--shadow2),inset 0 0 0 1px rgba(255,255,255,.7);font-size:26px;font-weight:700;color:var(--text);display:flex;align-items:center;justify-content:center;transition:transform .16s var(--ease-spring),background .15s}
+.pkey:active{transform:scale(.92);background:var(--track)}
+.pkey-fn{font-size:22px;color:var(--text2);background:transparent;box-shadow:none}
+.pkey-gap{width:72px;height:72px}
+.lock-foot{margin:22px 0 0;font-size:11.5px;color:var(--text3);text-align:center;line-height:1.7}
+
+html.dark .pkey{background:#181C30;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+html.dark .pkey:active{background:#232842}
+html.dark .rkf{background:#1C2136}
+html.dark .rkz{background:#1C2136}
+html.dark .rkz.on{background:rgba(91,108,255,.2)}
+html.dark .seg-row .sb i{background:#4A5280}
+html.dark .la.me{background:rgba(255,107,97,.16)}
+html.dark .la.right{background:rgba(44,214,138,.14)}
+html.dark .sub-report-entry .sre-ico{background:rgba(91,108,255,.18)}
