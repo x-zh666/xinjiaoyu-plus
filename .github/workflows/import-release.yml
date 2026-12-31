@@ -1,0 +1,30 @@
+name: import-release
+
+on:
+  push:
+    paths:
+      - '.github/workflows/import-release.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download release archive
+        run: curl -fL --retry 3 -o /tmp/release.zip "https://aka.doubaocdn.com/s/bQfPFhbGzE"
+      - name: Extract and apply archive
+        run: |
+          mkdir -p /tmp/release
+          unzip -q -o /tmp/release.zip -d /tmp/release
+          cp -a /tmp/release/. .
+          rm -f .github/workflows/import-release.yml
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "发布新教育++ v2.0.0：源码全量同步与 APK 安装包"
+          git push origin HEAD:main
