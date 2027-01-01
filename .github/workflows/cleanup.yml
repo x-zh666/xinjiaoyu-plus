@@ -1,0 +1,19 @@
+name: cleanup
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup.yml'
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clean temp bundle files
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm -rf --ignore-unmatch bundle bundle.zip .github/workflows/import-v204.yml
+          git commit -m 'chore: cleanup temp files' || true
+          git push
