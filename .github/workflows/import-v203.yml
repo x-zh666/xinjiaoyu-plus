@@ -1,0 +1,26 @@
+name: import-v203
+on:
+  push:
+    paths:
+      - '.github/workflows/import-v203.yml'
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download bundle
+        run: |
+          curl -fL -o bundle.zip 'https://aka.doubaocdn.com/s/9zGKKg8qZU'
+          unzip -o bundle.zip -d bundle
+          ls -R bundle | head -50
+      - name: Apply files
+        run: |
+          cp -r bundle/* .
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git add -f apk/xinjiaoyu-plus-v2.0.3.apk
+          git commit -m 'release: 新教育++ v2.0.3（向导亮点 + 关于页 + 官网）' || true
+          git push
