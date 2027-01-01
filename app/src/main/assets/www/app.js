@@ -181,8 +181,8 @@
     sub: null, examRank: {}, examRaw: {}, examSubRaw: {}, clsOpen: {}, lockOn: false, locked: false, lockBuf: '', lockMsg: '', pin: null,
     onboarded: false, onboardStep: 0, onboardAgree: false
   };
-  var APP_VER = '2.0.0';
-  var APP_CODE = 21;
+  var APP_VER = '2.0.3';
+  var APP_CODE = 24;
   var GITHUB_REPO = 'https://github.com/x-zh666/xinjiaoyu-plus';
   // 多个更新源同时查询，取 versionCode 最大的结果，避免个别 CDN 节点缓存旧清单导致误报“已是最新”
   // jsDelivr 对 @main 分支指针有较长缓存，所以同时查询 GitHub API 和国内可访问的 GitHub 加速镜像（只读取公开的 version.json）
@@ -475,11 +475,14 @@
     htm += '</div><div class="ob-body">';
     if (step === 0) {
       htm += '<div class="ob-hero"><div class="logo">' + LOGO + '</div><h1>新教育<em>++</em></h1><p>成绩 · 排名 · 作业，一眼看清</p></div>' +
-        '<div class="ob-why"><b>为什么做这个？</b><p>原来的软件看不了班级排名、年段排名和别的同学成绩，这里把它们集中整理出来，方便你更清楚地了解自己的学习情况。</p></div>' +
+        '<div class="ob-why"><b>为什么做这个？</b><p>原来的软件又慢又乱，还看不了班级排名、年段排名和别的同学成绩。这里把学生最常用的查成绩、看排名、看作业集中做好，而且更快、更清楚。</p></div>' +
         '<div class="ob-feats">' +
-        '<div class="ob-feat"><span>' + I.chart + '</span><div><b>排名看得见</b><i>班级排名、年段排名、单科报告集中看</i></div></div>' +
-        '<div class="ob-feat"><span>' + I.hw + '</span><div><b>作业与报告</b><i>逐题得分、班级对比、本班作业成绩</i></div></div>' +
-        '<div class="ob-feat"><span>' + I.shield + '</span><div><b>数据只存本机</b><i>没有服务器，不上传个人信息</i></div></div>' +
+        '<div class="ob-feat"><span>' + I.chart + '</span><div><b>全班同学成绩</b><i>本班作业总分榜、名次段、分数段分布，高亮自己</i></div></div>' +
+        '<div class="ob-feat"><span>' + I.chart + '</span><div><b>班级 / 年段排名</b><i>总分和单科排名、排名段、同分人数、距上一名差几分</i></div></div>' +
+        '<div class="ob-feat"><span>' + I.chart + '</span><div><b>单科报告与逐题</b><i>题型得分、失分题答案、四分位、每题班均差、原卷缩放</i></div></div>' +
+        '<div class="ob-feat"><span>' + I.chart + '</span><div><b>学习诊断与趋势</b><i>多次考试走势、各科强弱、目标分与名次估算</i></div></div>' +
+        '<div class="ob-feat"><span>' + I.hw + '</span><div><b>轻量、快、省心</b><i>作业筛选、新成绩提醒、应用锁、桌面小组件、成绩单导出</i></div></div>' +
+        '<div class="ob-feat"><span>' + I.shield + '</span><div><b>数据只存本机</b><i>没有服务器，不上传个人信息，不绕过账号权限</i></div></div>' +
         '</div>' +
         '<div class="ob-lead" style="margin-top:14px;text-align:center">开始使用前，请先花 1 分钟了解免责声明与隐私说明。</div>';
     } else {
@@ -1300,6 +1303,25 @@
       '<div class="sg"><small>年级最高</small><b>' + fmt(c.gradeMaxScore) + '</b><em>年级排名第 ' + (c.gradeRank != null ? c.gradeRank : '--') + ' 名</em></div>' +
       '</div>';
   }
+  function subMoreHtml(c, skipBasic) {
+    var items = [];
+    function add(label, val, note) {
+      items.push('<div class="ms-item"><small>' + label + '</small><b>' + val + '</b><em>' + note + '</em></div>');
+    }
+    if (c.classMinScore != null) add('班级最低', fmt(c.classMinScore), '班均 ' + fmt(c.classAvgScore));
+    if (c.classMedian != null) add('班级中位数', fmt(c.classMedian), '一半同学低于此分');
+    if (c.gradeMinScore != null) add('年级最低', fmt(c.gradeMinScore), '年级均 ' + fmt(c.gradeAvgScore));
+    if (c.gradeMedian != null) add('年级中位数', fmt(c.gradeMedian), '一半同学低于此分');
+    if (!skipBasic) {
+      if (c.objectScore != null) add('客观题得分', fmt(c.objectScore) + ' 分', '选择题等客观题');
+      if (c.subjectScore != null) add('主观题得分', fmt(c.subjectScore) + ' 分', '填空/解答等主观题');
+      if (c.tScore != null) add('T 分', fmt(c.tScore), '标准分（50 为平均）');
+      if (c.academicGrade) add('学业等级', esc(c.academicGrade), '老师给定的等级');
+    }
+    if (!items.length) return '';
+    return '<details class="card more-stats"><summary><span>更多统计</span><em>最低分 · 中位数' + (skipBasic ? '' : ' · 客观/主观 · T 分') + '</em></summary>' +
+      '<div class="ms-grid">' + items.join('') + '</div></details>';
+  }
   function openSubReport(cid) {
     var d = S.detail; if (!d || d.type !== 'exam' || !S.examReport) return;
     var c = null;
@@ -1346,7 +1368,7 @@
       '<div class="tb-title">单科报告' + (c ? ' · ' + esc(c.courseName) : '') + '</div>' +
       '<button class="icon-btn' + (sub.loading ? ' spin' : '') + '" data-act="refreshSub" aria-label="刷新">' + I.refresh + '</button></div>';
     if (!c || !ex) return h + '<div class="card empty"><b>没有找到这一科的成绩</b></div></div>';
-    h += subHeroHtml(c) + subStatHtml(c);
+    h += subHeroHtml(c) + subStatHtml(c) + subMoreHtml(c, false);
     if (sub.err && !sub.data) {
       return h + '<div class="card empty err"><b>单科报告加载失败</b>' + esc(sub.err) + '<button class="err-btn" data-act="refreshSub">重试</button></div></div>';
     }
@@ -1502,6 +1524,7 @@
     if (c.tScore != null) tags.push('<span class="tagv">T 分<b>' + fmt(c.tScore) + '</b></span>');
     if (c.academicGrade) tags.push('<span class="tagv">等级<b>' + esc(c.academicGrade) + '</b></span>');
     if (tags.length) h += '<div class="card"><div class="tag-row">' + tags.join('') + '</div></div>';
+    h += subMoreHtml(c, true);
     h += '<button class="card sub-report-entry" data-act="openSubReport" data-cid="' + esc(c.courseId) + '">' +
       '<span class="sre-ico">' + I.chart + '</span><span class="sre-txt"><b>单科报告</b><i>题型得分 · 班级排名段与分数段 · 失分题答案</i></span><span class="chev">' + I.chevR + '</span></button>';
     var extra = S.examX[ex.id + ':' + c.courseId];
@@ -2965,6 +2988,15 @@ function drawExamCard(ex, rep) {
       '<li><b>加载很慢</b>：打开要转圈，切页面也要等，急着看成绩的时候最磨人。</li>' +
       '</ul>' +
       '<p class="why-lead">所以就有了「新教育++」：直连网页端接口，只保留学生最常用的几件事，做成一个轻量、快、一眼能看懂的客户端——首页直接看到最近一次考试和排名；成绩报告把总分、班级平均、年级排名、各科对比和逐题作答摊开看；作业连带批改痕迹的原卷也能翻。</p>' +
+      '<p class="why-lead"><b>更重要的是，把原版学生端没有集中提供、但对学习最有用的功能补上了：</b></p>' +
+      '<ul class="why-list">' +
+      '<li><b>全班同学成绩</b>：作业公布后可以看本班同学总分榜、名次段、分数段分布、班级平均和相差多少分，自己的名字会高亮（本班作业成绩）。</li>' +
+      '<li><b>班级排名 / 年级排名与排名段</b>：总分和单科都能看班级排名、年级排名、超越比例、前 10% / 25% / 50% 区间、同分人数、距上一名差几分，以及班级分数段分布。</li>' +
+      '<li><b>单科报告与逐题拆解</b>：题型得分、失分题和正确答案、拉分 / 领先题、四分位定位、每题班均差、班级 / 年级得分率，原卷支持缩放查看。</li>' +
+      '<li><b>学习诊断与成绩趋势</b>：多次考试的得分率 / 排名走势、各科强弱雷达、目标分与名次估算、成绩单长图和 CSV 导出。</li>' +
+      '<li><b>用起来更省心</b>：新成绩提醒、应用锁、桌面小组件、作业筛选与搜索；手表版「新教育+」纯原生适配没有 WebView 的手表。</li>' +
+      '</ul>' +
+      '<p class="why-lead">说明：以上数据都来自本人账号可访问的网页端学生端接口，不绕过权限、不破解账号，仅在本机展示，仅供本人学习参考。</p>' +
       '</section>' +
       '<section class="card about-card"><h3>免责声明</h3>' +
       ABOUT_CLAUSES.map(function (c, i) { return '<div class="cl"><div class="cl-t"><i>' + (i + 1) + '</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
@@ -2978,6 +3010,9 @@ function drawExamCard(ex, rep) {
       PRIVACY_ITEMS.map(function (c) { return '<div class="cl"><div class="cl-t"><i>·</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
       '<section class="card about-card"><h3>更新内容</h3><ul class="why-list' + (S.aboutUpdOpen ? '' : ' fold') + '">' +
+      '<li><b>向导补全核心亮点（v2.0.3）</b>：首次启动向导首页补充展示原版没有集中提供的核心功能：全班同学成绩、班级/年段排名段、单科报告与逐题拆解、学习诊断与趋势；并说明轻量更快、数据只存本机。</li>' +
+      '<li><b>关于页功能亮点（v2.0.2）</b>：关于页「为什么做这个」里补上原版学生端没有集中提供的核心功能：全班同学成绩、班级/年级排名段、单科报告与逐题拆解、学习诊断与成绩趋势；并注明数据来自本人账号可访问的接口，不绕过权限、不破解账号。</li>' +
+      '<li><b>单科报告「更多统计」（v2.0.1）</b>：单科报告和科目成绩页新增可折叠的「更多统计」，补充展示班级最低、班级中位数、年级最低、年级中位数；单科报告中还包含客观题得分、主观题得分、T 分和学业等级。</li>' +
       '<li><b>2.0 全量版（v2.0.0）</b>：公开版与原自用版正式合并，功能全部开放。新增「本班作业成绩」：调用新教育网页端教师端同款的班级对比学生名单接口（POST /api/v3/server_homework/homework/report/class/compare/student），请求里补上当前学生的 studentId，学生账号无需教师权限即可拉取本班同学总分与排名；页面提供我的排名段、得分率、班均差、超过人数、得分率分布，并高亮本人。首次启动新增 5 步使用向导（开发目的、非官方声明、数据来源、使用边界、责任限制、隐私说明、接受条款与 QQ 群说明）；关于页更新内容改为折叠展示；本班作业成绩固定请求参数，去掉自动探测与调试输出。</li>' +
       '<li><b>向导文案补充（v1.11.1）</b>：欢迎页说明开发目的——原版软件看不了班级排名、年段排名和别的同学成绩，这里集中整理方便查看；末尾补充 QQ 群说明，群是给喜欢这个应用、愿意一起交流的同学准备的，不收费、不卖资料、不提供代查，也请不要发广告或无关内容。</li>' +
       '<li><b>全量版与启动向导（v1.11.0）</b>：原自用版的全部功能合并到公开版（本班作业成绩、单科报告、排名段与分数段、应用锁等）；首次启动新增 5 步使用向导，逐步展示非官方声明、数据来源、使用边界、责任限制与隐私说明，需勾选同意后才能继续使用。</li>' +
@@ -3005,7 +3040,7 @@ function drawExamCard(ex, rep) {
       '</ul><button class="updlog-btn' + (S.aboutUpdOpen ? ' open' : '') + '" data-act="toggleUpdLog" aria-expanded="' + (S.aboutUpdOpen ? 'true' : 'false') + '"><span>' + (S.aboutUpdOpen ? '收起更新内容' : '展开全部更新内容') + '</span>' + I.chevR + '</button></section>' +
       '<section class="card about-card"><h3>应用信息</h3><div class="kv about-kv">' +
       '<div class="krow"><span>应用名称</span><b>新教育++（非官方）</b></div>' +
-      '<div class="krow"><span>版本</span><b>v' + APP_VER + '（2026-12-31）</b></div>' +
+      '<div class="krow"><span>版本</span><b>v' + APP_VER + '（2027-01-01）</b></div>' +
       '<div class="krow"><span>包名</span><b>com.xinjiaoyu.plus</b></div>' +
       '<div class="krow"><span>数据来源</span><b>www.xinjiaoyu.com 网页端接口</b></div>' +
       '<div class="krow"><span>申请权限</span><b>联网、网络状态、通知（可选）、存储（保存成绩单图片）、安装应用（仅用于应用内更新）</b></div>' +
@@ -3019,7 +3054,7 @@ function drawExamCard(ex, rep) {
         '<div class="qq-btns"><button class="qq-join" data-act="openRepo">在浏览器打开</button><button class="qq-copy" data-act="copyRepo">复制仓库地址</button></div></div>' +
         '<p class="contact-p">仓库里有全部源码（Android WebView + 原生 Java 桥）和构建说明，App 的自动检测更新也通过这个仓库的 version.json 与 apk 目录分发。发现 Bug、有想法，或认为哪里不妥，欢迎提 Issue 或在 QQ 群（1141665008）联系我。</p>' +
       '</div>' : '') + '</section>' +
-      '<p class="foot-note">最后更新：2026-12-31<br>继续使用即表示你已阅读并同意以上条款</p>' +
+      '<p class="foot-note">最后更新：2027-01-01<br>继续使用即表示你已阅读并同意以上条款</p>' +
       '</div>';
     return h;
   }
