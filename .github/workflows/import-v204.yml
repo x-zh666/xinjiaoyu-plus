@@ -1,0 +1,23 @@
+name: import-v204
+on:
+  push:
+    paths:
+      - '.github/workflows/import-v204.yml'
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download bundle
+        run: |
+          curl -fL --retry 3 -o bundle.zip 'https://aka.doubaocdn.com/s/4CgDOB7b5p'
+          unzip -o bundle.zip -d bundle
+          cp -r bundle/* .
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git add -f apk/xinjiaoyu-plus-v2.0.4.apk
+          git commit -m 'release: 新教育++ v2.0.4' || true
+          git push
