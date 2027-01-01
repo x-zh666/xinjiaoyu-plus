@@ -6,9 +6,10 @@
 
 - 更新源与安装包仓库：<https://github.com/x-zh666/xinjiaoyu-plus>
 - 开发者 QQ 群：1141665008（群名：新教育＋＋）
-- 当前版本：v2.0.3（versionCode 24）
+- 当前版本：v2.0.4（versionCode 25）
 
-> 官网：<https://x-zh666.github.io/xinjiaoyu-site/>
+> 官网：<https://xjyplus.netlify.app/>
+> 手表版仓库（已开源）：<https://github.com/x-zh666/xinjiaoyu-wear>
 
 ## 为什么做这个
 
@@ -50,7 +51,7 @@
 
 ## 下载与更新
 
-- 安装包位于本仓库 [`apk/`](apk/) 目录，最新版为 `apk/xinjiaoyu-plus-v2.0.3.apk`。
+- 安装包位于本仓库 [`apk/`](apk/) 目录，最新版为 `apk/xinjiaoyu-plus-v2.0.4.apk`。
 - 版本清单为仓库根目录的 [`version.json`](version.json)。
 - App 启动时会同时查询多个更新源（GitHub API、`ghproxy.net` / `gh-proxy.com` 加速镜像、`testingcf.jsdelivr.net`、`cdn.jsdelivr.net`、`raw.githubusercontent.com`），取 `versionCode` 最大的结果；若大于当前安装版本，则弹窗提示更新。jsDelivr 对 `@main` 分支指针缓存较久，多源取最大可以避免个别节点缓存旧清单时误报「已是最新版本」。
 - 点「立即更新」会在应用内下载安装包（依次尝试内置的 5 个镜像，下载过程显示进度），下载完成后直接拉起系统安装界面；首次需要允许「安装未知应用」。安装包地址只由内置镜像前缀 + 校验过的文件名拼接，不信任更新清单里自带的外链。下载不顺时可点「复制下载链接」改用浏览器下载。
@@ -140,10 +141,15 @@ tools/
 
 ## 更新日志
 
+### v2.0.4
+- 关于页新增官方网站 xjyplus.netlify.app（支持打开官网、复制网址）
+- 关于页开源说明补充手机版、手表版开源仓库入口；手机端和手表端源码全部公开
+- 官网手表端下载开放，使用 GitHub 原始文件直链
+
 ### v2.0.3
 - 首次启动向导首页补全核心亮点：全班同学成绩（本班作业总分榜）、班级 / 年段排名与排名段、单科报告与逐题拆解、学习诊断与趋势，并说明轻量更快、数据只存本机
 - 关于页「为什么做这个」补充原版学生端没有集中提供的核心功能，并注明数据来自本人账号可访问的接口，不绕过权限
-- 官网上线：<https://x-zh666.github.io/xinjiaoyu-site/>
+- 官网上线：官网介绍、速度实测与 GitHub 直链下载
 
 ### v2.0.2
 - 关于页补充原版学生端没有集中提供的核心功能：全班同学成绩、班级 / 年级排名段、单科报告与逐题拆解、学习诊断与成绩趋势

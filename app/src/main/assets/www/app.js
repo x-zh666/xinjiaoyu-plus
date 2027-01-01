@@ -181,9 +181,11 @@
     sub: null, examRank: {}, examRaw: {}, examSubRaw: {}, clsOpen: {}, lockOn: false, locked: false, lockBuf: '', lockMsg: '', pin: null,
     onboarded: false, onboardStep: 0, onboardAgree: false
   };
-  var APP_VER = '2.0.3';
-  var APP_CODE = 24;
+  var APP_VER = '2.0.4';
+  var APP_CODE = 25;
   var GITHUB_REPO = 'https://github.com/x-zh666/xinjiaoyu-plus';
+  var WEAR_REPO = 'https://github.com/x-zh666/xinjiaoyu-wear';
+  var OFFICIAL_SITE = 'https://xjyplus.netlify.app/';
   // 多个更新源同时查询，取 versionCode 最大的结果，避免个别 CDN 节点缓存旧清单导致误报“已是最新”
   // jsDelivr 对 @main 分支指针有较长缓存，所以同时查询 GitHub API 和国内可访问的 GitHub 加速镜像（只读取公开的 version.json）
   var UPDATE_URLS = [
@@ -3002,6 +3004,8 @@ function drawExamCard(ex, rep) {
       ABOUT_CLAUSES.map(function (c, i) { return '<div class="cl"><div class="cl-t"><i>' + (i + 1) + '</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
       '<section class="card about-card contact"><h3>联系与反馈</h3>' +
+      '<div class="qq-box site-box" style="margin-bottom:10px"><div class="qq-info"><span>官方网站</span><b>xjyplus.netlify.app</b></div>' +
+      '<div class="qq-btns"><button class="qq-join" data-act="openSite">打开官网</button><button class="qq-copy" data-act="copySite">复制网址</button></div></div>' +
       '<div class="qq-box"><div class="qq-info"><span>开发者 QQ 群</span><b>1141665008</b></div>' +
       '<div class="qq-btns"><button class="qq-join" data-act="joinQQ">一键加群</button><button class="qq-copy" data-act="copyQQ">复制群号</button></div></div>' +
       '<p class="contact-p">这个群是我自己建的，主要是给喜欢这个应用、愿意一起交流的同学准备的：<b>感兴趣想试用、有功能建议、发现 Bug</b>，或者<b>认为本应用有不妥之处、不希望它继续传播</b>，都可以在群里直接聊。点「一键加群」会跳转到 QQ 加群页面（需已安装 QQ）；如果链接失效，也可以复制群号在 QQ 里搜索。群里不收费、不卖资料、不提供任何代查服务，也不是广告群，请不要发广告或无关内容。</p>' +
@@ -3010,6 +3014,7 @@ function drawExamCard(ex, rep) {
       PRIVACY_ITEMS.map(function (c) { return '<div class="cl"><div class="cl-t"><i>·</i>' + c[0] + '</div><p>' + c[1] + '</p></div>'; }).join('') +
       '</section>' +
       '<section class="card about-card"><h3>更新内容</h3><ul class="why-list' + (S.aboutUpdOpen ? '' : ' fold') + '">' +
+      '<li><b>官网与双端开源（v2.0.4）</b>：关于页新增官方网站（xjyplus.netlify.app）和手机端、手表端开源仓库入口；手机端和手表端源码全部公开。</li>' +
       '<li><b>向导补全核心亮点（v2.0.3）</b>：首次启动向导首页补充展示原版没有集中提供的核心功能：全班同学成绩、班级/年段排名段、单科报告与逐题拆解、学习诊断与趋势；并说明轻量更快、数据只存本机。</li>' +
       '<li><b>关于页功能亮点（v2.0.2）</b>：关于页「为什么做这个」里补上原版学生端没有集中提供的核心功能：全班同学成绩、班级/年级排名段、单科报告与逐题拆解、学习诊断与成绩趋势；并注明数据来自本人账号可访问的接口，不绕过权限、不破解账号。</li>' +
       '<li><b>单科报告「更多统计」（v2.0.1）</b>：单科报告和科目成绩页新增可折叠的「更多统计」，补充展示班级最低、班级中位数、年级最低、年级中位数；单科报告中还包含客观题得分、主观题得分、T 分和学业等级。</li>' +
@@ -3040,7 +3045,8 @@ function drawExamCard(ex, rep) {
       '</ul><button class="updlog-btn' + (S.aboutUpdOpen ? ' open' : '') + '" data-act="toggleUpdLog" aria-expanded="' + (S.aboutUpdOpen ? 'true' : 'false') + '"><span>' + (S.aboutUpdOpen ? '收起更新内容' : '展开全部更新内容') + '</span>' + I.chevR + '</button></section>' +
       '<section class="card about-card"><h3>应用信息</h3><div class="kv about-kv">' +
       '<div class="krow"><span>应用名称</span><b>新教育++（非官方）</b></div>' +
-      '<div class="krow"><span>版本</span><b>v' + APP_VER + '（2027-01-01）</b></div>' +
+      '<div class="krow"><span>版本</span><b>v' + APP_VER + '（2027-01-02）</b></div>' +
+      '<div class="krow"><span>官网</span><b><button class="upd-check" data-act="openSite">xjyplus.netlify.app</button></b></div>' +
       '<div class="krow"><span>包名</span><b>com.xinjiaoyu.plus</b></div>' +
       '<div class="krow"><span>数据来源</span><b>www.xinjiaoyu.com 网页端接口</b></div>' +
       '<div class="krow"><span>申请权限</span><b>联网、网络状态、通知（可选）、存储（保存成绩单图片）、安装应用（仅用于应用内更新）</b></div>' +
@@ -3049,12 +3055,14 @@ function drawExamCard(ex, rep) {
       '</div></section>' +
       '<section class="card about-card os-card"><button class="os-head" data-act="toggleOs" aria-expanded="' + (S.aboutOs ? 'true' : 'false') + '"><span class="os-title">开源说明</span><span class="os-right"><span>' + (S.aboutOs ? '收起' : '源码公开 · 查看') + '</span><span class="os-arrow' + (S.aboutOs ? ' open' : '') + '">' + I.chevR + '</span></span></button>' +
       (S.aboutOs ? '<div class="os-body">' +
-        '<p class="why-lead">本项目源码公开在 GitHub，仅供学习交流；欢迎查看、提 Issue，也欢迎直接联系我。</p>' +
-        '<div class="qq-box gh-box"><div class="qq-info"><span>GitHub 仓库</span><b>x-zh666/xinjiaoyu-plus</b></div>' +
+        '<p class="why-lead">本项目源码公开在 GitHub，仅供学习交流；欢迎查看、提 Issue，也欢迎直接联系我。手机版和手表版都已开源。</p>' +
+        '<div class="qq-box gh-box"><div class="qq-info"><span>GitHub 仓库 · 手机版新教育++</span><b>x-zh666/xinjiaoyu-plus</b></div>' +
         '<div class="qq-btns"><button class="qq-join" data-act="openRepo">在浏览器打开</button><button class="qq-copy" data-act="copyRepo">复制仓库地址</button></div></div>' +
-        '<p class="contact-p">仓库里有全部源码（Android WebView + 原生 Java 桥）和构建说明，App 的自动检测更新也通过这个仓库的 version.json 与 apk 目录分发。发现 Bug、有想法，或认为哪里不妥，欢迎提 Issue 或在 QQ 群（1141665008）联系我。</p>' +
+        '<div class="qq-box gh-box"><div class="qq-info"><span>GitHub 仓库 · 手表版新教育+</span><b>x-zh666/xinjiaoyu-wear</b></div>' +
+        '<div class="qq-btns"><button class="qq-join" data-act="openWearRepo">在浏览器打开</button><button class="qq-copy" data-act="copyWearRepo">复制仓库地址</button></div></div>' +
+        '<p class="contact-p">仓库里有全部源码和构建说明，App 的自动检测更新也通过手机版仓库的 version.json 与 apk 目录分发。发现 Bug、有想法，或认为哪里不妥，欢迎提 Issue 或在 QQ 群（1141665008）联系我。</p>' +
       '</div>' : '') + '</section>' +
-      '<p class="foot-note">最后更新：2027-01-01<br>继续使用即表示你已阅读并同意以上条款</p>' +
+      '<p class="foot-note">最后更新：2027-01-02<br>继续使用即表示你已阅读并同意以上条款</p>' +
       '</div>';
     return h;
   }
@@ -3280,8 +3288,12 @@ function drawExamCard(ex, rep) {
         toast(fv === 1 ? '已恢复标准字号' : '字号已调大');
       }
       else if (act === 'copyQQ') { copyText(QQ_GROUP); }
+      else if (act === 'openSite') { openUrl(OFFICIAL_SITE); }
+      else if (act === 'copySite') { copyText(OFFICIAL_SITE); }
       else if (act === 'openRepo') { openUrl(GITHUB_REPO); }
       else if (act === 'copyRepo') { copyText(GITHUB_REPO); }
+      else if (act === 'openWearRepo') { openUrl(WEAR_REPO); }
+      else if (act === 'copyWearRepo') { copyText(WEAR_REPO); }
       else if (act === 'toggleOs') { S.aboutOs = !S.aboutOs; render(); }
       else if (act === 'toggleUpdLog') { S.aboutUpdOpen = !S.aboutUpdOpen; render(); }
       else if (act === 'checkUpd') { checkUpdate(true); }
